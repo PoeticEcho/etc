@@ -143,6 +143,11 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
   .card .name{font-size:16px}
 }
 .count-short{display:none}
+.lbl-short{display:none}
+@media(max-width:560px){
+  .lbl-full{display:none}
+  .lbl-short{display:inline}
+}
 
 .card{
   position:relative; display:flex; flex-direction:column; background:var(--paper);
@@ -252,7 +257,7 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
         <button data-sort="popular" aria-pressed="true">인기·화제순</button>
         <button data-sort="priceDesc" aria-pressed="false">가격 높은순</button>
         <button data-sort="priceAsc" aria-pressed="false">가격 낮은순</button>
-        <button data-sort="distance" aria-pressed="false">내 위치 가까운 순</button>
+        <button data-sort="distance" aria-pressed="false" aria-label="내 위치 가까운 순"><span class="lbl-full">내 위치 가까운 순</span><span class="lbl-short">거리순</span></button>
       </div>
       <div class="search" id="searchBox">
         <input id="q" type="search" placeholder="호텔·케이크·재료 검색 (예: 딸기, 파르나스)" autocomplete="off" aria-label="검색">
@@ -268,8 +273,8 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
     <div class="row">
       <div class="seg loc" id="locSeg" role="group" aria-label="기준 위치">
         <button data-loc="gps">내 GPS</button>
-        <button data-loc="daegu" aria-pressed="true">대구(수성구)</button>
-        <button data-loc="seoul">서울(중구)</button>
+        <button data-loc="daegu" aria-pressed="true" aria-label="대구 수성구"><span class="lbl-full">대구(수성구)</span><span class="lbl-short">대구</span></button>
+        <button data-loc="seoul" aria-label="서울 중구"><span class="lbl-full">서울(중구)</span><span class="lbl-short">서울</span></button>
         <button data-loc="daejeon">대전</button>
         <button data-loc="gwangju">광주</button>
         <button data-loc="busan">부산</button>
