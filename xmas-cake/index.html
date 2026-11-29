@@ -120,6 +120,7 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
 .resultline b{color:var(--ink); font-size:14px}
 .count-note{color:var(--muted); font-size:11.5px}
 @media(max-width:560px){.count-note{display:none}}
+.seg button,.toggle button{white-space:nowrap}
 .grid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(12px,1.6vw,20px)}
 @media(max-width:1180px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:860px){
@@ -139,7 +140,9 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
   .seg::-webkit-scrollbar{display:none}
   .seg button{flex:0 0 auto; padding:7px 11px; font-size:12px}
   .search{flex:1 1 100%; max-width:none; order:4}
-  .toggle{order:3; margin-left:0}
+  .toggle{order:3; margin-left:0; max-width:100%; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none}
+  .toggle::-webkit-scrollbar{display:none}
+  .toggle button{flex:0 0 auto}
   .count-full{display:none}
   .count-short{display:inline}
   .hero{padding-top:24px}
