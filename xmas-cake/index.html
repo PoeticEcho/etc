@@ -540,7 +540,7 @@ function card(c){
         <span class="badge cat">${catName}</span>
         ${limited?'<span class="badge limited">한정</span>':''}
       </div>
-      ${c.dist!=null?`<span class="dist ${near?'near':''}">${c.dist<1?Math.round(c.dist*1000)+'m':c.dist.toFixed(1)+'km'}</span>`:''}
+      ${c.dist!=null?`<span class="dist ${near?'near':''}">${c.dist<0.05?'도심':(c.dist<1?Math.round(c.dist*1000)+'m':c.dist.toFixed(1)+'km')}</span>`:''}
     </div>
     <div class="body">
       <div class="venue"><span class="dot"></span>${esc(c.venue)}</div>
