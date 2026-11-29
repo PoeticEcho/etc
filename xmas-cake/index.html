@@ -126,10 +126,23 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
 }
 @media(max-width:560px){
   .grid{grid-template-columns:1fr}
-  .topbar .wrap{min-height:48px}
+  .topbar .wrap{min-height:48px; gap:8px}
   .brand{font-size:13.5px}
-  .hint{margin-left:0; width:100%}
+  .hint{margin-left:0; width:100%; order:5}
+  .toolbar{position:static}
+  .toolbar .wrap{padding-top:9px; padding-bottom:9px}
+  .seg{max-width:100%; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; -webkit-overflow-scrolling:touch}
+  .seg::-webkit-scrollbar{display:none}
+  .seg button{flex:0 0 auto; padding:7px 11px; font-size:12px}
+  .search{flex:1 1 100%; max-width:none; order:4}
+  .toggle{order:3; margin-left:0}
+  .count-full{display:none}
+  .count-short{display:inline}
+  .hero{padding-top:24px}
+  .hero-stats span{font-size:11.5px; padding:5px 10px}
+  .card .name{font-size:16px}
 }
+.count-short{display:none}
 
 .card{
   position:relative; display:flex; flex-direction:column; background:var(--paper);
@@ -206,7 +219,7 @@ main{padding:clamp(16px,2.6vw,28px) 0 40px}
 <header class="topbar">
   <div class="wrap">
     <div class="brand"><span class="star">✦</span> <b>2026</b> 크리스마스 케이크</div>
-    <div class="count"><b id="countTop">48</b>종 · 5개 도시 · 2026.11.29 업데이트</div>
+    <div class="count"><span class="count-full"><b id="countTop">48</b>종 · 5개 도시 · 2026.11.29 업데이트</span><span class="count-short"><b>48</b>종</span></div>
   </div>
 </header>
 
