@@ -29475,6 +29475,123 @@
 "source": "velooga"
 },
 {
+"id": "rt-coffee-01",
+"lat": 35.2193108,
+"lng": 129.0864105,
+"address": "부산광역시 금정구 오시게로 20",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-02",
+"lat": 37.5043637,
+"lng": 127.0036211,
+"address": "서울특별시 서초구 신반포로 176 신세계백화점 강남점 11층",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-03",
+"lat": 37.0633455,
+"lng": 127.0762509,
+"address": "경기도 평택시 장안웃길 12",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-04",
+"lat": 37.5588412,
+"lng": 126.9861996,
+"address": "서울특별시 중구 퇴계로20길 31 1층",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-05",
+"lat": 37.5374416,
+"lng": 127.003031,
+"address": "서울특별시 용산구 한남대로27가길 13 2층",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-06",
+"lat": 37.5450596,
+"lng": 126.9244742,
+"address": "서울특별시 마포구 토정로9길 2 6~7층",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-07",
+"lat": 37.543267,
+"lng": 127.0551441,
+"address": "서울특별시 성동구 연무장5가길 22-1",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-08",
+"lat": 37.5588711,
+"lng": 126.9960502,
+"address": "서울특별시 중구 필동로 32 낙원빌딩 1층",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-09",
+"lat": 35.155767,
+"lng": 129.0682232,
+"address": "부산광역시 부산진구 동성로 59 2층",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-10",
+"lat": 35.8414495,
+"lng": 129.2118152,
+"address": "경상북도 경주시 중앙로 18",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-11",
+"lat": 33.498621,
+"lng": 126.5287237,
+"address": "제주특별자치도 제주시 서광로32길 20",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-12",
+"lat": 37.5377537,
+"lng": 127.002821,
+"address": "서울특별시 용산구 한남대로27가길 22",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
+"id": "rt-coffee-13",
+"lat": 35.156058,
+"lng": 129.0600014,
+"address": "부산광역시 부산진구 서전로10번길 41",
+"provider": "Google Maps",
+"precision": "place",
+"source": "reviewtimes"
+},
+{
 "id": "sinchang",
 "lat": 35.1009103,
 "lng": 129.0225369,
