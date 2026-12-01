@@ -1,6 +1,6 @@
 # 🍱 unified-food — 벨루가 + 유튜브 맛집도감 통합 맛집 DB
 
-벨루가 테마지도(`velooga.com/map`) 맛집 DB와 유튜브 맛집도감(`food.lovizu.com`) 전수 DB를 **하나의 SQLite DB로 통합**하고, 좌표가 없던 맛집을 모두 지오코딩해 채운 데이터 세트입니다. 두 소스는 `restaurants.source` 컬럼(`velooga` / `lovizu`)으로 구분하며, 원본 행·ID·분류는 그대로 보존했습니다.
+벨루가 테마지도(`velooga.com/map`) 맛집 DB와 유튜브 맛집도감(`food.lovizu.com`) 전수 DB를 **하나의 SQLite DB로 통합**하고, 좌표가 없던 맛집을 모두 지오코딩해 채운 데이터 세트입니다. 두 소스는 `restaurants.source` 컬럼(`velooga` / `lovizu`)으로 구분하며, 원본 행·ID·분류는 그대로 보존했습니다. 2026-12-01에는 '아시아·태평양 100대 커피숍 2026' 선정 한국 13곳을 `source='reviewtimes'`로 더했습니다.
 
 | 항목 | 값 |
 |---|---|
@@ -161,9 +161,9 @@
 | 떡볶퀸 | 방송/유튜브 맛집 | 88 | 0 | 88 |
 | 맛있는녀석들 | 방송/유튜브 맛집 | 56 | 0 | 56 |
 | 미친맛집 | 방송/유튜브 맛집 | 44 | 44 | 0 |
-| 아시아·태평양 100대 커피숍 2026 | 미디어 선정 | 13 | 0 | 0 |
 | 2TV생생정보 | 방송/유튜브 맛집 | 39 | 0 | 39 |
 | 육식맨·잡식맨 | 방송/유튜브 맛집 | 36 | 36 | 0 |
+| 아시아·태평양 100대 커피숍 2026 | 미디어 선정 | 13 | 0 | 0 |
 
 벨루가의 지역 테마(성수·홍대·제주 등)는 대표 테마가 아니라 `curated_theme_ids`에 함께 들어 있어 위 표에는 안 잡힙니다. `v_restaurants_by_curated_theme` 기준 지역 테마 맛집 수: 압구정 · 청담 86, 제주 82, 부산 82, 명동 · 을지로 73, 종로 · 북촌 · 서촌 · 익선동 · 가회동 69, 이태원 · 한남 67, 홍대 · 연남 · 합정 45, 삼각지 · 용산 44, 성수 27, 잠실 · 방이 21
 
@@ -189,9 +189,9 @@
 
 | 추가 컬럼 | 의미 |
 |---|---|
-| `source` | `velooga` / `lovizu` |
+| `source` | `velooga` / `lovizu` / `reviewtimes` |
 | `geo_provider` | 좌표 출처(Google Maps / food.lovizu.com) |
-| `geo_precision` | `site` · `building` · `place_search` |
+| `geo_precision` | `site` · `building` · `place_search` · `place`(매장 검색 좌표) |
 | `dup_group` | 같은 상호·같은 도로명주소 그룹 ID(`D0001`…), 없으면 NULL |
 | `dup_count` | 그룹 행 수(1이면 고유) |
 
