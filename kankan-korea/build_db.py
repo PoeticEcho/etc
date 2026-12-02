@@ -755,8 +755,10 @@ def build(out_path: pathlib.Path, refresh: bool = False) -> dict:
                  for e in catalog]
     lens_rows += [(lid, "builtin", grp, name, sub, unit, kind, scale, higher_is, city, hexarr, metric, src, note)
                   for lid, grp, name, sub, unit, kind, scale, higher_is, city, hexarr, metric, src, note in BUILTIN_LENSES]
+    TS_SOURCE = {"density": "pop", "median_age": "pop", "old_share": "pop", "extinction": "pop",
+                 "grdp": "grdp", "production": "jobs", "science": "jobs", "culture": "jobs", "food": "farm"}
     lens_rows += [(lid, "timeseries", "시간 여행", name, None, unit, kind, scale, None, None, "pop" if metric == "density" else None,
-                   metric, None, note) for lid, name, unit, kind, scale, metric, note in TIMELINE_LENSES]
+                   metric, TS_SOURCE.get(metric), note) for lid, name, unit, kind, scale, metric, note in TIMELINE_LENSES]
     cur.executemany("INSERT INTO lens VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", lens_rows)
 
     # ---- sources / vintages / agg methods

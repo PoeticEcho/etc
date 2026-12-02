@@ -1164,7 +1164,7 @@
   "city_field": null,
   "hex_array": "pop",
   "metric": "density",
-  "source_id": null,
+  "source_id": "pop",
   "note": "그해 주민등록인구 ÷ 면적. 헥스마다 그해 시·군 인구 ÷ 지금 인구 비율로 현재 분포를 늘리고 줄였다."
  },
  {
@@ -1180,7 +1180,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "median_age",
-  "source_id": null,
+  "source_id": "pop",
   "note": "그해 주민을 나이순으로 세웠을 때 한가운데 사람의 나이."
  },
  {
@@ -1196,7 +1196,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "old_share",
-  "source_id": null,
+  "source_id": "pop",
   "note": "그해 65세 이상 인구 ÷ 전체 인구."
  },
  {
@@ -1212,7 +1212,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "extinction",
-  "source_id": null,
+  "source_id": "pop",
   "note": "지방소멸위험지수(20~39세 여성 ÷ 65세 이상 인구). 0.5를 가운데 둔다."
  },
  {
@@ -1228,7 +1228,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "grdp",
-  "source_id": null,
+  "source_id": "grdp",
   "note": "지역내총생산(당해년가격)."
  },
  {
@@ -1244,7 +1244,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "grdp",
-  "source_id": null,
+  "source_id": "grdp",
   "note": "GRDP ÷ 주민등록인구."
  },
  {
@@ -1260,7 +1260,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "production",
-  "source_id": null,
+  "source_id": "jobs",
   "note": "광업·제조·에너지·건설 종사자 수."
  },
  {
@@ -1276,7 +1276,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "science",
-  "source_id": null,
+  "source_id": "jobs",
   "note": "정보통신·전문과학·교육 종사자 수."
  },
  {
@@ -1292,7 +1292,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "culture",
-  "source_id": null,
+  "source_id": "jobs",
   "note": "예술·여가·숙박음식 종사자 수."
  },
  {
@@ -1308,7 +1308,7 @@
   "city_field": null,
   "hex_array": null,
   "metric": "food",
-  "source_id": null,
+  "source_id": "farm",
   "note": "경지면적(ha)."
  }
 ]
