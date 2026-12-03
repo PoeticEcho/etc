@@ -1,0 +1,496 @@
+{
+ "source": "https://nonsan-ice-alert.vercel.app",
+ "branches_url": "https://nonsan-ice-alert.vercel.app/data/branches.json",
+ "generatedAt": "2026-12-01T11:33:06.823Z",
+ "fetched_at": "2026-12-03T15:30:59+09:00",
+ "branches": [
+  {
+   "id": "incheon",
+   "name": "인천지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "siheung",
+   "name": "시흥지사",
+   "http": 200,
+   "bytes": 6823,
+   "has_geo": true,
+   "geo_sections": 12
+  },
+  {
+   "id": "gunpo",
+   "name": "군포지사",
+   "http": 200,
+   "bytes": 28489,
+   "has_geo": true,
+   "geo_sections": 32
+  },
+  {
+   "id": "hwaseong",
+   "name": "화성지사",
+   "http": 200,
+   "bytes": 30550,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "paju",
+   "name": "파주지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "suwon",
+   "name": "수원지사",
+   "http": 200,
+   "bytes": 29526,
+   "has_geo": true,
+   "geo_sections": 28
+  },
+  {
+   "id": "gyeonggigwangju",
+   "name": "경기광주지사",
+   "http": 200,
+   "bytes": 31880,
+   "has_geo": true,
+   "geo_sections": 21
+  },
+  {
+   "id": "dongseoul",
+   "name": "동서울지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "icheon",
+   "name": "이천지사",
+   "http": 200,
+   "bytes": 45787,
+   "has_geo": true,
+   "geo_sections": 22
+  },
+  {
+   "id": "yongin",
+   "name": "용인지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "wonju",
+   "name": "원주지사",
+   "http": 200,
+   "bytes": 72941,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "daegwallyeong",
+   "name": "대관령지사",
+   "http": 200,
+   "bytes": 96480,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "hongcheon",
+   "name": "홍천지사",
+   "http": 200,
+   "bytes": 77766,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "chuncheon",
+   "name": "춘천지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "gangneung",
+   "name": "강릉지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "yangyang",
+   "name": "양양지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "jincheon",
+   "name": "진천지사",
+   "http": 200,
+   "bytes": 50967,
+   "has_geo": true,
+   "geo_sections": 24
+  },
+  {
+   "id": "jecheon",
+   "name": "제천지사",
+   "http": 200,
+   "bytes": 86313,
+   "has_geo": true,
+   "geo_sections": 12
+  },
+  {
+   "id": "chungju",
+   "name": "충주지사",
+   "http": 200,
+   "bytes": 85392,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "boeun",
+   "name": "보은지사",
+   "http": 200,
+   "bytes": 27579,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "eomjeong",
+   "name": "엄정지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "sangju",
+   "name": "상주지사",
+   "http": 200,
+   "bytes": 111928,
+   "has_geo": true,
+   "geo_sections": 12
+  },
+  {
+   "id": "cheonan",
+   "name": "천안지사",
+   "http": 200,
+   "bytes": 32008,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "daejeon",
+   "name": "대전지사",
+   "http": 200,
+   "bytes": 37153,
+   "has_geo": true,
+   "geo_sections": 24
+  },
+  {
+   "id": "yeongdong",
+   "name": "영동지사",
+   "http": 200,
+   "bytes": 32165,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "dangjin",
+   "name": "당진지사",
+   "http": 200,
+   "bytes": 90827,
+   "has_geo": true,
+   "geo_sections": 20
+  },
+  {
+   "id": "gongju",
+   "name": "공주지사",
+   "http": 200,
+   "bytes": 32330,
+   "has_geo": true,
+   "geo_sections": 22
+  },
+  {
+   "id": "buyeo",
+   "name": "부여지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "jeonju",
+   "name": "전주지사",
+   "http": 200,
+   "bytes": 37325,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "buan",
+   "name": "부안지사",
+   "http": 200,
+   "bytes": 142442,
+   "has_geo": true,
+   "geo_sections": 18
+  },
+  {
+   "id": "muju",
+   "name": "무주지사",
+   "http": 200,
+   "bytes": 86319,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "nonsan",
+   "name": "논산지사",
+   "http": 200,
+   "bytes": 42240,
+   "has_geo": true,
+   "geo_sections": 20
+  },
+  {
+   "id": "jinan",
+   "name": "진안지사",
+   "http": 200,
+   "bytes": 45832,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "boryeong",
+   "name": "보령지사",
+   "http": 200,
+   "bytes": 96152,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "namwon",
+   "name": "남원지사",
+   "http": 200,
+   "bytes": 40291,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "gwangju",
+   "name": "광주지사",
+   "http": 200,
+   "bytes": 46803,
+   "has_geo": true,
+   "geo_sections": 34
+  },
+  {
+   "id": "damyang",
+   "name": "담양지사",
+   "http": 200,
+   "bytes": 24967,
+   "has_geo": true,
+   "geo_sections": 10
+  },
+  {
+   "id": "suncheon",
+   "name": "순천지사",
+   "http": 200,
+   "bytes": 54184,
+   "has_geo": true,
+   "geo_sections": 20
+  },
+  {
+   "id": "hampyeong",
+   "name": "함평지사",
+   "http": 200,
+   "bytes": 97469,
+   "has_geo": true,
+   "geo_sections": 30
+  },
+  {
+   "id": "gurye",
+   "name": "구례지사",
+   "http": 200,
+   "bytes": 32649,
+   "has_geo": true,
+   "geo_sections": 12
+  },
+  {
+   "id": "boseong",
+   "name": "보성지사",
+   "http": 200,
+   "bytes": 28620,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "yeongam",
+   "name": "영암지사",
+   "http": 200,
+   "bytes": 5783,
+   "has_geo": true,
+   "geo_sections": 6
+  },
+  {
+   "id": "gumi",
+   "name": "구미지사",
+   "http": 200,
+   "bytes": 42758,
+   "has_geo": true,
+   "geo_sections": 20
+  },
+  {
+   "id": "daegu",
+   "name": "대구지사",
+   "http": 200,
+   "bytes": 61146,
+   "has_geo": true,
+   "geo_sections": 18
+  },
+  {
+   "id": "gunwi",
+   "name": "군위지사",
+   "http": 200,
+   "bytes": 81026,
+   "has_geo": true,
+   "geo_sections": 18
+  },
+  {
+   "id": "yeongcheon",
+   "name": "영천지사",
+   "http": 200,
+   "bytes": 87742,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "goryeong",
+   "name": "고령지사",
+   "http": 200,
+   "bytes": 40371,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "yeongju",
+   "name": "영주지사",
+   "http": 200,
+   "bytes": 86718,
+   "has_geo": true,
+   "geo_sections": 10
+  },
+  {
+   "id": "seongju",
+   "name": "성주지사",
+   "http": 200,
+   "bytes": 37659,
+   "has_geo": true,
+   "geo_sections": 12
+  },
+  {
+   "id": "cheongsong",
+   "name": "청송지사",
+   "http": 200,
+   "bytes": 73929,
+   "has_geo": true,
+   "geo_sections": 18
+  },
+  {
+   "id": "ulsan",
+   "name": "울산지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "yangsan",
+   "name": "양산지사",
+   "http": 200,
+   "bytes": 17427,
+   "has_geo": true,
+   "geo_sections": 20
+  },
+  {
+   "id": "changwon",
+   "name": "창원지사",
+   "http": 200,
+   "bytes": 26778,
+   "has_geo": true,
+   "geo_sections": 22
+  },
+  {
+   "id": "jinju",
+   "name": "진주지사",
+   "http": 200,
+   "bytes": 51965,
+   "has_geo": true,
+   "geo_sections": 26
+  },
+  {
+   "id": "sancheong",
+   "name": "산청지사",
+   "http": 200,
+   "bytes": 98507,
+   "has_geo": true,
+   "geo_sections": 14
+  },
+  {
+   "id": "gyeongju",
+   "name": "경주지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "changnyeong",
+   "name": "창녕지사",
+   "http": 200,
+   "bytes": 38802,
+   "has_geo": true,
+   "geo_sections": 16
+  },
+  {
+   "id": "goseong",
+   "name": "고성지사",
+   "http": 200,
+   "bytes": 30620,
+   "has_geo": true,
+   "geo_sections": 10
+  },
+  {
+   "id": "seoulsan",
+   "name": "서울산지사",
+   "http": 200,
+   "bytes": 63065,
+   "has_geo": true,
+   "geo_sections": 26
+  },
+  {
+   "id": "miryang",
+   "name": "밀양지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  },
+  {
+   "id": "hapcheon",
+   "name": "합천지사",
+   "http": 200,
+   "bytes": 2,
+   "has_geo": false,
+   "geo_sections": 0
+  }
+ ]
+}
