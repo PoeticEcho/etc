@@ -154,7 +154,7 @@ RWIS 구간이 없는 13개 지사: 인천·파주·동서울·용인·춘천·�
 
 | 파일 | 크기 | 설명 |
 |---|---:|---|
-| `rwis_branches.db` | 10.5 MB | SQLite DB — 테이블 13, 뷰 10, 인덱스 22 |
+| `rwis_branches.db` | 10.5 MB | SQLite DB — 테이블 13, 뷰 10, 인덱스 11 |
 | `rwis_sections.csv` | 100 KB | RWIS 콘존 구간 849행 (지사·본부 이름 포함) |
 | `spans.csv` | 10 KB | 관할 노선 107행 |
 | `branches.csv` | 5.6 KB | 지사 61행 요약 |
