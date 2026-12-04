@@ -1,12 +1,14 @@
 # 🍱 unified-food — 벨루가 + 유튜브 맛집도감 + ex 맛슈랭 통합 맛집 DB
 
-벨루가 테마지도(`velooga.com/map`) 맛집 DB와 유튜브 맛집도감(`food.lovizu.com`) 전수 DB를 **하나의 SQLite DB로 통합**하고, 좌표가 없던 맛집을 모두 지오코딩해 채운 데이터 세트입니다. 두 소스는 `restaurants.source` 컬럼(`velooga` / `lovizu`)으로 구분하며, 원본 행·ID·분류는 그대로 보존했습니다. 2026-12-01에는 '아시아·태평양 100대 커피숍 2026' 선정 한국 13곳을 `source='reviewtimes'`로 더했고, **2026-12-04에는 ex 맛슈랭 가이드(`michelin.dbro.i234.me`) 2,162곳을 `source='exmichelin'`으로 더했습니다.**
+벨루가 테마지도(`velooga.com/map`) 맛집 DB와 유튜브 맛집도감(`food.lovizu.com`) 전수 DB를 **하나의 SQLite DB로 통합**하고, 좌표가 없던 맛집을 모두 지오코딩해 채운 데이터 세트입니다. 두 소스는 `restaurants.source` 컬럼(`velooga` / `lovizu`)으로 구분하며, 원본 행·ID·분류는 그대로 보존했습니다. 2026-12-01에는 '아시아·태평양 100대 커피숍 2026' 선정 한국 13곳을 `source='reviewtimes'`로 더했고, **2026-12-04에는 ex 맛슈랭 가이드(`michelin.dbro.i234.me`) 2,162곳을 `source='exmichelin'`으로 더했습니다.** 같은 날 22:10에는 지방행정 인허가(LOCALDATA)와 지도 API로 확인한 **영업 상태 판정 `place_verification` 5,605건을 적재**했습니다. 이력 테이블이라 원본 `restaurants` 행은 그대로이고, 목록·지도에서 폐업·휴업을 거르려면 `v_unified_open`(5,536곳)을 쓰면 됩니다.
 
 | 항목 | 값 |
 |---|---|
-| 구축 시각 | 2026-11-26 08:13 KST → 2026-12-01 13:40 갱신(커피숍 13곳) → **2026-12-04 18:20 KST 갱신(ex 맛슈랭 2,162곳 추가)** |
+| 구축 시각 | 2026-11-26 08:13 KST → 2026-12-01 13:40 갱신(커피숍 13곳) → 2026-12-04 18:20 갱신(ex 맛슈랭 2,162곳) → **2026-12-04 22:10 영업 확인(place_verification 5,605건) 적재** |
 | 통합 맛집 | **5,817곳** (벨루가 1,699 + 맛집도감 1,943 + 리뷰타임스 13 + ex 맛슈랭 2,162) |
 | 중복 제거 고유 장소 | **5,605곳** (중복 193그룹·405행) |
+| 영업 상태 판정 | **5,605건** — 영업 확인 3,651 · 폐업 67 · 휴업 2 · 확인 필요(`conflict` 794 + `closed_candidate` 780) 1,574 · 미확인 311 |
+| 폐업·휴업 제외 목록 | **5,536곳** (`v_unified_open`) · 인허가 영업 확인만 **3,651곳** (`v_unified_open_verified`) |
 | 전체 장소(places) | 5,944건 (맛집 외 전시·행사 포함) |
 | 테마 | 39종 |
 | 좌표 확보 | **5,802 / 5,817 (99.7%)** (ex 맛슈랭 2,147/2,162) |
@@ -20,7 +22,9 @@
 | `README.md` | 24 KB | 이 문서 |
 | `geo_cache.json` | 1.1 MB | 통합 전체 좌표 5,802건 `[{id,lat,lng,address,provider,precision,source}]` |
 | `unified_restaurants.csv` | 9.7 MB | 전체 5,817건, 엑셀 호환(UTF-8 BOM). 기본 39열 + 추가정보 66열 = 105열 |
-| `unified_restaurants.db` | 17.4 MB | SQLite(UTF-8). 테이블 6종 + 뷰 17종 |
+| `unified_restaurants.db` | 19.3 MB | SQLite(UTF-8). 테이블 7종 + 뷰 21종 |
+| `place_verification_v2.sql` | 4 KB | `place_verification` 스키마·판정 뷰 DDL(적재 전 적용) |
+| `unified-food-verification-playbook.md` | 25 KB | 영업 상태 재검증 표준 운영 매뉴얼(월 1회 코드표·인허가 갱신, 매일 200건 순환 검증) |
 | `unified_restaurants.json` | 20.2 MB | 전체 JSON. `metadata`·`themes`·`restaurants`(레코드마다 `extra`) |
 | `unified_restaurants_daegu.csv` | 261 KB | 대구 172건 |
 | `unified_restaurants_jeju.csv` | 221 KB | 제주 132건 |
@@ -235,7 +239,7 @@ ex 맛슈랭은 등급(3스타 112 · 2스타 234 · 1스타 288 · 선정 1,528
 
 `themes`에는 `source`, `theme_group`이, `places`에는 `source`가 추가됩니다.
 
-뷰 17종:
+뷰 21종:
 
 | 뷰 | 용도 |
 |---|---|
@@ -253,6 +257,10 @@ ex 맛슈랭은 등급(3스타 112 · 2스타 234 · 1스타 288 · 선정 1,528
 | `v_ex_michelin_map` | ex 맛슈랭 지도용(좌표 있는 2,147곳) |
 | `v_restaurants_by_grade` | 소스별 등급 통계 |
 | `v_restaurants_by_hq` | ex 맛슈랭 본부×등급 통계 |
+| `v_place_current` | 사업장별 최신 영업 판정(소비 지점은 이 뷰만 봄) |
+| `v_place_needs_review` | 다시 볼 큐 — 신뢰도 낮은 폐업·휴업, 충돌, 폐업 후보 |
+| `v_unified_open` | 폐업·휴업만 숨긴 기본 목록 **5,536곳** (+ `verification_status`) — 미니앱이 쓰는 뷰 |
+| `v_unified_open_verified` | 인허가로 영업이 확인된 곳만 **3,651곳**(미확인·후보·충돌 제외) |
 
 ## SQL 예시
 
@@ -264,6 +272,13 @@ SELECT * FROM v_daegu_restaurants;
 -- 소스 구분 없이 중복 제거한 목록에서 지역·음식으로 찾기
 SELECT name, source, sido_short, sigungu, food_category, address, latitude, longitude
 FROM v_unified_dedup WHERE sido_short='대구' AND food_category LIKE '%국밥%';
+
+-- 영업 중인 곳만(폐업·휴업 69곳 제외 5,536곳), 판정 상태까지
+SELECT name, food_category, sigungu, address, verification_status
+FROM v_unified_open WHERE sido_short='대구' AND food_category LIKE '%국밥%';
+
+-- 인허가로 영업이 확인된 곳만(3,651곳)
+SELECT name, sigungu, address FROM v_unified_open_verified WHERE sido_short='대구';
 
 -- 평점·영업시간까지 (맛집도감 수록분)
 SELECT name, sido_short, food_category, kakao_rating, naver_rating, business_hours, post_url
