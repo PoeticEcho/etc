@@ -1,5 +1,6 @@
--- rwis_branches.db schema  (built 0)
+-- rwis_branches.db schema  (built 2026-12-04T11:42:12+09:00)
 -- source: https://nonsan-ice-alert.vercel.app/data/branches.json
+-- ex-map: https://ex-map.duckdns.org/ (asset 20261204103007486)
 
 -- table branch_spans
 CREATE TABLE branch_spans (
@@ -63,6 +64,89 @@ CREATE TABLE section_links (
     PRIMARY KEY (section_id, link_id)
 );
 
+-- table x_cctv
+CREATE TABLE x_cctv (
+    gid         TEXT PRIMARY KEY,       -- 예: 'CCTVAPI|0'
+    route_label TEXT,                   -- 대괄호 안 원본 표기(예: '함양울산선(창녕밀양)')
+    route_norm  TEXT,                   -- x_routes.route 로 정규화(확실한 것만)
+    name        TEXT NOT NULL,
+    lat         REAL NOT NULL,
+    lon         REAL NOT NULL,
+    mp_km       REAL,                   -- 노선 중심선에 투영한 이정(km)
+    offset_m    REAL                    -- 중심선에서 좌표 거리(m)
+);
+
+-- table x_facilities
+CREATE TABLE x_facilities (
+    gid        TEXT PRIMARY KEY,        -- 예: '밀양울산선|ICJC|217'
+    category   TEXT NOT NULL,           -- IC/JC·비상연결로·휴게소·터널·TG·EX
+    route      TEXT,                    -- 노선명(gid 또는 sub 에서 해석, EX 는 NULL)
+    name       TEXT,
+    mp_km      REAL,                    -- 이정(km). EX(영업소·주소)는 NULL
+    marker     TEXT,                    -- 방향 표기('서울'·'울산'·'기점'·'종점' 등)
+    area       TEXT,                    -- sub 앞 괄호의 지사 표기(예: '대관령')
+    lat        REAL NOT NULL,
+    lon        REAL NOT NULL,
+    sub        TEXT,                    -- 원본 sub 문구
+    extra_json TEXT                     -- 원본 rows(주소·전화·편의시설 등)
+);
+
+-- table x_management
+CREATE TABLE x_management (
+    route             TEXT NOT NULL,    -- MILEPOST_DATA 노선명
+    management_route  TEXT,             -- CSV 의 관리노선명(예: '함양울산선')
+    hq                TEXT,
+    branch            TEXT,             -- 경계는 'A지사 | B지사'
+    section           TEXT,
+    managed_from      TEXT,             -- 원본 문자열(경계는 ' | '로 복수)
+    managed_to        TEXT,
+    from_km           REAL,
+    to_km             REAL,
+    length_km         REAL,
+    boundary          INTEGER NOT NULL DEFAULT 0
+);
+
+-- table x_route_alias
+CREATE TABLE x_route_alias (
+    exmap_route   TEXT PRIMARY KEY,
+    rwis_road     TEXT,                 -- 없으면 NULL(우리 DB 관할 행 없음)
+    display_name  TEXT,                 -- EX-map 노선 선택 표시명
+    one_to_one    INTEGER NOT NULL DEFAULT 1,
+    note          TEXT
+);
+
+-- table x_route_gap
+CREATE TABLE x_route_gap (
+    exmap_route TEXT NOT NULL,
+    rwis_road   TEXT NOT NULL,
+    gap_from_km REAL NOT NULL,          -- 앞 구간 끝(EX-map 이정)
+    gap_to_km   REAL NOT NULL,          -- 뒤 구간 시작(EX-map 이정)
+    gap_km      REAL NOT NULL,
+    after_span  TEXT,                   -- '합천호IC(합천지사)'
+    before_span TEXT,                   -- '합천IC(합천지사)'
+    note        TEXT
+);
+
+-- table x_route_points
+CREATE TABLE x_route_points (
+    route TEXT NOT NULL,
+    mp    REAL NOT NULL,                -- 이정(km)
+    lat   REAL NOT NULL,
+    lon   REAL NOT NULL,
+    PRIMARY KEY (route, mp)
+);
+
+-- table x_routes
+CREATE TABLE x_routes (
+    route       TEXT PRIMARY KEY,       -- EX-map 이정 파일 노선명(예: '밀양울산선')
+    mp_min      REAL NOT NULL,          -- 이정 최소(km)
+    mp_max      REAL NOT NULL,          -- 이정 최대(km)
+    step_km     REAL NOT NULL,          -- 중심선 간격(0.1)
+    point_count INTEGER NOT NULL,
+    start_lat REAL, start_lon REAL,     -- mp_min 지점
+    end_lat   REAL, end_lon   REAL      -- mp_max 지점
+);
+
 -- index idx_branches_hq
 CREATE INDEX idx_branches_hq ON branches(hq_id);
 
@@ -83,6 +167,18 @@ CREATE INDEX idx_sections_seg ON rwis_sections(seg_id);
 
 -- index idx_spans_road
 CREATE INDEX idx_spans_road ON branch_spans(road);
+
+-- index ix_x_cctv_route
+CREATE INDEX ix_x_cctv_route ON x_cctv(route_norm);
+
+-- index ix_x_facilities_mp
+CREATE INDEX ix_x_facilities_mp ON x_facilities(mp_km);
+
+-- index ix_x_facilities_route
+CREATE INDEX ix_x_facilities_route ON x_facilities(route, category);
+
+-- index ix_x_management_branch
+CREATE INDEX ix_x_management_branch ON x_management(branch);
 
 -- view v_branch_spans
 CREATE VIEW v_branch_spans AS
@@ -193,4 +289,72 @@ FROM rwis_sections seg
 JOIN branches b ON b.id = seg.branch_id
 GROUP BY seg.seg_id, seg.road, seg.branch_id
 ORDER BY b.sort_order, seg.road, seg.seg_id;
+
+-- view v_x_cctv_route_stats
+CREATE VIEW v_x_cctv_route_stats AS
+SELECT route_label,
+       route_norm,
+       COUNT(*)                AS n,
+       SUM(mp_km IS NOT NULL)  AS n_with_mp,
+       MIN(mp_km)              AS mp_min,
+       MAX(mp_km)              AS mp_max
+FROM x_cctv
+GROUP BY route_label, route_norm
+ORDER BY n DESC;
+
+-- view v_x_facility_counts
+CREATE VIEW v_x_facility_counts AS
+SELECT category,
+       COUNT(*)                        AS n,
+       SUM(mp_km IS NOT NULL)          AS n_with_mp,
+       COUNT(DISTINCT route)           AS n_routes,
+       SUM(lat IS NOT NULL)            AS n_with_geo
+FROM x_facilities
+GROUP BY category
+ORDER BY n DESC;
+
+-- view v_x_hamyang_ulsan
+CREATE VIEW v_x_hamyang_ulsan AS
+SELECT 'IC/JC' AS kind, name, mp_km, lat, lon,
+       CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END AS new_section
+FROM x_facilities WHERE route = '밀양울산선' AND category = 'IC/JC'
+UNION ALL
+SELECT '터널', name, mp_km, lat, lon,
+       CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END
+FROM x_facilities WHERE route = '밀양울산선' AND category = '터널'
+UNION ALL
+SELECT 'CCTV', name, mp_km, lat, lon,
+       CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END
+FROM x_cctv WHERE route_norm = '밀양울산선'
+ORDER BY new_section, mp_km, kind, name;
+
+-- view v_x_route_coverage
+CREATE VIEW v_x_route_coverage AS
+SELECT r.route                              AS exmap_route,
+       a.display_name,
+       a.rwis_road,
+       r.mp_min,
+       r.mp_max,
+       ROUND(r.mp_max - r.mp_min, 2)        AS exmap_km,
+       (SELECT COUNT(*) FROM branch_spans s WHERE s.road = a.rwis_road) AS rwis_span_count,
+       (SELECT ROUND(COALESCE(SUM(s.km), 0), 2) FROM branch_spans s
+         WHERE s.road = a.rwis_road)        AS rwis_km,
+       CASE WHEN a.rwis_road IS NULL THEN NULL
+            WHEN a.one_to_one = 0 THEN NULL
+            ELSE ROUND((SELECT COALESCE(SUM(s.km), 0) FROM branch_spans s
+                         WHERE s.road = a.rwis_road) - (r.mp_max - r.mp_min), 2)
+       END                                  AS km_diff,
+       a.one_to_one,
+       (SELECT COUNT(*) FROM x_facilities f WHERE f.route = r.route) AS facility_count,
+       (SELECT COUNT(*) FROM x_cctv c WHERE c.route_norm = r.route)  AS cctv_count,
+       a.note
+FROM x_routes r
+LEFT JOIN x_route_alias a ON a.exmap_route = r.route
+ORDER BY (a.rwis_road IS NULL), r.route;
+
+-- view v_x_route_gap
+CREATE VIEW v_x_route_gap AS
+SELECT g.exmap_route, g.rwis_road, g.gap_from_km, g.gap_to_km, g.gap_km,
+       g.after_span, g.before_span, g.note
+FROM x_route_gap g ORDER BY g.gap_km DESC;
 

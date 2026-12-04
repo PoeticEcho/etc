@@ -1,0 +1,72 @@
+{
+ "base": "https://ex-map.duckdns.org/",
+ "asset_version": "20261204103007486",
+ "fetched_at": "2026-12-04T11:35:20+09:00",
+ "source": {
+  "data.js": "https://ex-map.duckdns.org/data.js?v=20261204103007486",
+  "cctv_api_coords.js": "https://ex-map.duckdns.org/cctv_api_coords.js?v=20261204103007486"
+ },
+ "generated": {
+  "milepost_data": "2026-12-03T09:54:16",
+  "milepost_source": [
+   "기준자료/이정별 기관 노선 매칭_정주 수작업.csv",
+   "기준자료/ETC_S0_07_04_345774_이정좌표.csv"
+  ],
+  "management_meta": "2026-12-03T09:54:30",
+  "management_unmatched": {
+   "H~M 미입력": 7132
+  },
+  "routes": 61,
+  "route_points": 52074,
+  "management_rows": 112,
+  "facilities": {
+   "IC/JC": 637,
+   "비상연결로": 226,
+   "휴게소": 256,
+   "터널": 677,
+   "TG": 535,
+   "EX": 465
+  },
+  "facility_duplicates_removed": {
+   "IC/JC": 0,
+   "비상연결로": 0,
+   "휴게소": 0,
+   "터널": 0,
+   "TG": 0,
+   "EX": 0
+  },
+  "facility_chunks": 233,
+  "cctv": 4491
+ },
+ "files": [
+  {
+   "name": "data.js",
+   "url": "https://ex-map.duckdns.org/data.js?v=20261204103007486",
+   "http": 200,
+   "bytes": 2560172,
+   "sha256": "3fa1f7f4c60dc70388d95ef016560d6433999c7d2a686f454b8016fca8aebf79"
+  },
+  {
+   "name": "management_meta.js",
+   "url": "https://ex-map.duckdns.org/management_meta.js?v=20261204103007486",
+   "http": 200,
+   "bytes": 23171,
+   "sha256": "495956f996302dd26bcc5a088de4daa51f0b37d981b0b2240de20421009451e8"
+  },
+  {
+   "name": "facilities_data.js",
+   "url": "https://ex-map.duckdns.org/facilities_data.js?v=20261204103007486",
+   "http": 200,
+   "bytes": 70879,
+   "sha256": "5986c06ff29ef82842983fb71bff7cc4592595149ffb701b6ad7aef78734f0f8"
+  },
+  {
+   "name": "cctv_api_coords.js",
+   "url": "https://ex-map.duckdns.org/cctv_api_coords.js?v=20261204103007486",
+   "http": 200,
+   "bytes": 862033,
+   "sha256": "5341cecb7b24cb72b62cc1638b6aa3b9019c4d700065751f2ef64d8371093b23"
+  }
+ ],
+ "failed_chunks": []
+}

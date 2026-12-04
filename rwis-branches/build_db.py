@@ -10,6 +10,11 @@
     python3 build_db.py              # raw/ 가 있으면 그것으로, 없으면 내려받아서 빌드
     python3 build_db.py --refresh     # 항상 다시 내려받아 raw/ 갱신 후 빌드
     python3 build_db.py --db out.db --no-csv
+    python3 build_db.py --no-exmap    # EX-map(ex-map.duckdns.org) 레이어를 빼고 빌드
+
+EX-map 레이어
+    exmap_layer.py 가 ex-map.duckdns.org 의 정적 데이터(이정 중심선·관리구간·
+    시설·CCTV 좌표)를 raw/exmap/ 에 보관하고 x_* 테이블·뷰를 같은 DB 에 만든다.
 
 산출물(기본값)
     rwis_branches.db   SQLite DB (정규화 테이블 + 조회용 뷰 + 인덱스)
@@ -515,6 +520,25 @@ def build(db_path: str, do_csv: bool = True) -> dict:
             "dups": {k: v for k, v in seen.items() if v > 1}}
 
 
+def dump_schema(db_path: str) -> None:
+    """빌드된 스키마 덤프(schema.sql). EX-map 레이어까지 끝난 뒤 한 번 더 부른다."""
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    built = dict(cur.execute("SELECT key, value FROM meta"))
+    with open(os.path.join(os.path.dirname(os.path.abspath(db_path)), "schema.sql"), "w",
+              encoding="utf-8") as f:
+        f.write(f"-- rwis_branches.db schema  (built {built.get('built_at', '')})\n")
+        f.write(f"-- source: {BASE}/data/branches.json\n")
+        f.write(f"-- ex-map: {built.get('exmap_source', '')}"
+                f" (asset {built.get('exmap_asset_version', '')})\n\n")
+        for typ, name, sql in cur.execute(
+                "SELECT type, name, sql FROM sqlite_master"
+                " WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
+                " ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 ELSE 3 END, name"):
+            f.write(f"-- {typ} {name}\n{sql};\n\n")
+    conn.close()
+
+
 def write_csv(cur: sqlite3.Cursor, name: str, header: list[str], sql: str, out_dir: str = HERE) -> None:
     path = os.path.join(out_dir, name)
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
@@ -608,16 +632,26 @@ def main() -> None:
     ap.add_argument("--refresh", action="store_true", help="원본 JSON을 다시 내려받는다")
     ap.add_argument("--db", default=os.path.join(HERE, "rwis_branches.db"))
     ap.add_argument("--no-csv", action="store_true", help="CSV를 만들지 않는다")
+    ap.add_argument("--no-exmap", action="store_true", help="EX-map 레이어를 만들지 않는다")
     args = ap.parse_args()
 
-    print("[1/3] 원본 JSON 준비")
+    print("[1/4] 원본 JSON 준비")
     fetch_raw(args.refresh)
-    print("[2/3] DB 빌드:", args.db)
+    print("[2/4] DB 빌드:", args.db)
     result = build(args.db, do_csv=not args.no_csv)
     st = result["stats"]
-    print("[3/3] 검증")
-    problems = validate(args.db)
     print(json.dumps(st, ensure_ascii=False, indent=2))
+    if args.no_exmap:
+        print("[3/4] EX-map 레이어 건너뜀 (--no-exmap)")
+    else:
+        print("[3/4] EX-map 레이어 빌드")
+        import exmap_layer
+        ex = exmap_layer.build(args.db, RAW, do_csv=not args.no_csv, refresh=args.refresh)
+        print(json.dumps(ex["stats"], ensure_ascii=False, indent=2))
+    print("[4/4] 검증")
+    problems = validate(args.db)
+    if not args.no_exmap:
+        problems.extend(exmap_layer.validate(args.db))
     if result["dups"]:
         print(f"  원본 중복 구간 id {len(result['dups'])}개 제거: {sorted(result['dups'])[:3]} …")
     if result["missing_geo"]:
@@ -632,6 +666,11 @@ def main() -> None:
     if getattr(validate, "dup_based", None):
         print("  참고: 원본 rwis_km 이 중복 행 포함 합과 일치하는 지사:",
               ", ".join(validate.dup_based))
+    if not args.no_exmap:
+        print("  EX-map 레이어:", ", ".join(f"{k}={v}" for k, v in ex["stats"].items()
+                                          if k in ("x_routes", "x_route_points", "x_facilities",
+                                                   "x_cctv", "x_cctv_with_mp")))
+        dump_schema(args.db)
     print(f"OK  {args.db}  ({os.path.getsize(args.db):,} bytes)")
 
 
