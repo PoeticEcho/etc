@@ -9,6 +9,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20030014660",
+"lat": 37.3509454,
+"lng": 127.335391,
+"address": "광주 실촌 삼 24",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20030014679",
 "lat": 37.3597055,
 "lng": 127.3167025,
@@ -45,6 +54,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20030040529",
+"lat": 37.3891861,
+"lng": 127.9507722,
+"address": "원주시 태장2동 1379-18",
+"provider": "Google Maps",
+"precision": "place_name",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20030040986",
 "lat": 37.34896060000001,
 "lng": 127.9317329,
@@ -69,6 +87,15 @@
 "address": "강원 양양군 서면 범부리211-13",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20030049393",
+"lat": 36.4706869,
+"lng": 127.79175140000001,
+"address": "충북 보은 외속리 153",
+"provider": "Google Maps",
+"precision": "place_name",
 "source": "exmichelin"
 },
 {
@@ -576,6 +603,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20070021907",
+"lat": 35.5571074,
+"lng": 128.48139799999998,
+"address": "경남 창녕 대지 효정 328-1",
+"provider": "Google Maps",
+"precision": "place_name",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20070022509",
 "lat": 35.4132454,
 "lng": 129.2834653,
@@ -679,6 +715,15 @@
 "lat": 37.4122486,
 "lng": 127.1309082,
 "address": "경기 성남시 분당구 야탑동 375-3",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20080008922",
+"lat": 37.03949,
+"lng": 127.8681342,
+"address": "충주 금가 월상 338-1",
 "provider": "Google Maps",
 "precision": "building",
 "source": "exmichelin"
@@ -1017,6 +1062,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20100004754",
+"lat": 37.306052699999995,
+"lng": 126.92728179999999,
+"address": "경기 안산시 상록구 47-6",
+"provider": "Google Maps",
+"precision": "place_name",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20100005858",
 "lat": 37.2631971,
 "lng": 127.1942527,
@@ -1296,6 +1350,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20110017377",
+"lat": 35.0644767,
+"lng": 126.5206432,
+"address": "전남 함평군,읍 내교리 217-2",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20110018049",
 "lat": 35.8593527,
 "lng": 127.1411566,
@@ -1404,6 +1467,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20120002128",
+"lat": 37.516543,
+"lng": 127.1491786,
+"address": "경기 하남 감북 406-12",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20120002248",
 "lat": 37.3873511,
 "lng": 127.4064749,
@@ -1489,6 +1561,15 @@
 "lat": 35.67523449999999,
 "lng": 128.2071647,
 "address": "경북 고령군 쌍림면 백산리 157-9",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20120007741",
+"lat": 36.9709023,
+"lng": 127.934193,
+"address": "충북 청주시 성내동 364",
 "provider": "Google Maps",
 "precision": "building",
 "source": "exmichelin"
@@ -2016,6 +2097,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20140009082",
+"lat": 36.30957739999999,
+"lng": 126.8532654,
+"address": "충남 부여 은산 은산 124-25",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20140009911",
 "lat": 36.3646357,
 "lng": 127.4398923,
@@ -2346,6 +2436,15 @@
 "address": "강원 원주시 태장동 1397-22",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20150007083",
+"lat": 37.3891861,
+"lng": 127.9507722,
+"address": "강원 원주시 태장2동 1353-12",
+"provider": "Google Maps",
+"precision": "place_name",
 "source": "exmichelin"
 },
 {
@@ -3258,6 +3357,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20160021488",
+"lat": 37.2482207,
+"lng": 127.0778388,
+"address": "경기 수언시 영통구 영일로6번길",
+"provider": "Google Maps",
+"precision": "road",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20160021646",
 "lat": 36.12383640000001,
 "lng": 128.1814706,
@@ -3303,6 +3411,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20160022319",
+"lat": 36.362813,
+"lng": 127.4448055,
+"address": "대전 대덕구 동춘당로44 12",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20170000107",
 "lat": 35.2796065,
 "lng": 129.1117745,
@@ -3327,6 +3444,15 @@
 "address": "전북 전주시 덕진구 유상1길 9-12",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20170000521",
+"lat": 37.2016823,
+"lng": 127.1021932,
+"address": "경기 화성시 통탄대로 시범길 261 2층",
+"provider": "Google Maps",
+"precision": "place_name",
 "source": "exmichelin"
 },
 {
@@ -4029,6 +4155,15 @@
 "address": "울산시 울주군 삼남면 교동리 906번지",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20170016903",
+"lat": 37.2529312,
+"lng": 127.0793375,
+"address": "1043-7번지 1층",
+"provider": "Google Maps",
+"precision": "place_name",
 "source": "exmichelin"
 },
 {
@@ -5946,6 +6081,15 @@
 "address": "전북 완주군 이서면 오공로 11-12",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20190005309",
+"lat": 36.3511627,
+"lng": 127.4398492,
+"address": "대전 동두 한밭대로1316번길34",
+"provider": "Google Maps",
+"precision": "road",
 "source": "exmichelin"
 },
 {
@@ -8235,6 +8379,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20200014038",
+"lat": 36.7570364,
+"lng": 127.2235369,
+"address": "천안",
+"provider": "Google Maps",
+"precision": "place_name",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20200014689",
 "lat": 36.1154797,
 "lng": 128.1821227,
@@ -9159,6 +9312,15 @@
 "address": "경기 하남시 감일로102번길 10",
 "provider": "Google Maps",
 "precision": "place_search",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20210003236",
+"lat": 35.0193069,
+"lng": 126.78576669999998,
+"address": "전남 나주시 베멧3길 5-8",
+"provider": "Google Maps",
+"precision": "place_name",
 "source": "exmichelin"
 },
 {
@@ -12087,6 +12249,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20220010724",
+"lat": 35.4669099,
+"lng": 128.3244444,
+"address": "의령군 부림면 신반로 152-2",
+"provider": "Google Maps",
+"precision": "building",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20220010861",
 "lat": 36.2719375,
 "lng": 126.8608214,
@@ -13074,6 +13245,15 @@
 "address": "충청북도 진천군 이월면 진광로 231, 101호",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20220022068",
+"lat": 36.127438,
+"lng": 128.18153329999998,
+"address": "경북 김천시 혁신8로",
+"provider": "Google Maps",
+"precision": "place_search",
 "source": "exmichelin"
 },
 {
@@ -15264,6 +15444,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20230022739",
+"lat": 37.5098133,
+"lng": 127.162026,
+"address": "경기도 하남시 신우실로 65(감일동)",
+"provider": "Google Maps",
+"precision": "place_name",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20230022740",
 "lat": 38.1951563,
 "lng": 128.5733899,
@@ -16479,6 +16668,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20240011614",
+"lat": 35.018692699999995,
+"lng": 126.78560549999999,
+"address": "전남 나주시 배멧길 3길 5-4 103",
+"provider": "Google Maps",
+"precision": "place_search",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20240011830",
 "lat": 35.7755258,
 "lng": 127.0108511,
@@ -17127,6 +17325,15 @@
 "source": "exmichelin"
 },
 {
+"id": "ex-gr20240020079",
+"lat": 35.1357892,
+"lng": 126.79368179999999,
+"address": "전남 나주시 배맷2길 39 115호",
+"provider": "Google Maps",
+"precision": "place_name",
+"source": "exmichelin"
+},
+{
 "id": "ex-gr20240020087",
 "lat": 35.9202195,
 "lng": 128.6395207,
@@ -17592,6 +17799,15 @@
 "address": "경북 김천시 김천로 37-1",
 "provider": "Google Maps",
 "precision": "building",
+"source": "exmichelin"
+},
+{
+"id": "ex-gr20250001601",
+"lat": 36.121668899999996,
+"lng": 128.180893,
+"address": "경북 김천시 우레1길",
+"provider": "Google Maps",
+"precision": "place_search",
 "source": "exmichelin"
 },
 {
