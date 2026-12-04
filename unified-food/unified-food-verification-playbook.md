@@ -308,6 +308,7 @@ LIMIT 200;
 
 - 결과는 `place_verification`에 **새 행으로 누적**(이력 보존). `v_place_current`가 최신만 보여준다.
 - 같은 건을 30일 안에 다시 돌리지 않는다(`verified_at` 조건).
+- **2026-12-05 실행부터**: 큐는 DB에서 바로 뽑는다 — `python3 work/food_pilot/phase2c/build_daily_queue.py --date YYYY-MM-DD --limit 200` → `--input work/food_pilot/phase2c/daily/queue_YYYY-MM-DD.json`. 제외 조건은 "최근 30일 내 지도 검증 행(`method IN ('combined','maps')` 또는 `evidence LIKE '%지도%'`)이 없는 건"으로, `google_status IS NULL`만 보던 위 쿼리는 전날 미검출 건을 다시 잡히게 해 하루 200건씩 뒤로 가지 못한다(그래서 바꿈). 적재는 `apply_daily_verification.py --date YYYY-MM-DD`.
 
 ---
 

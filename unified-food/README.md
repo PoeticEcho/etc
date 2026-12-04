@@ -1,14 +1,14 @@
 # 🍱 unified-food — 벨루가 + 유튜브 맛집도감 + ex 맛슈랭 통합 맛집 DB
 
-벨루가 테마지도(`velooga.com/map`) 맛집 DB와 유튜브 맛집도감(`food.lovizu.com`) 전수 DB를 **하나의 SQLite DB로 통합**하고, 좌표가 없던 맛집을 모두 지오코딩해 채운 데이터 세트입니다. 두 소스는 `restaurants.source` 컬럼(`velooga` / `lovizu`)으로 구분하며, 원본 행·ID·분류는 그대로 보존했습니다. 2026-12-01에는 '아시아·태평양 100대 커피숍 2026' 선정 한국 13곳을 `source='reviewtimes'`로 더했고, **2026-12-04에는 ex 맛슈랭 가이드(`michelin.dbro.i234.me`) 2,162곳을 `source='exmichelin'`으로 더했습니다.** 같은 날 22:10에는 지방행정 인허가(LOCALDATA)와 지도 API로 확인한 **영업 상태 판정 `place_verification` 5,605건을 적재**했습니다. 이력 테이블이라 원본 `restaurants` 행은 그대로이고, 목록·지도에서 폐업·휴업을 거르려면 `v_unified_open`(5,536곳)을 쓰면 됩니다.
+벨루가 테마지도(`velooga.com/map`) 맛집 DB와 유튜브 맛집도감(`food.lovizu.com`) 전수 DB를 **하나의 SQLite DB로 통합**하고, 좌표가 없던 맛집을 모두 지오코딩해 채운 데이터 세트입니다. 두 소스는 `restaurants.source` 컬럼(`velooga` / `lovizu`)으로 구분하며, 원본 행·ID·분류는 그대로 보존했습니다. 2026-12-01에는 '아시아·태평양 100대 커피숍 2026' 선정 한국 13곳을 `source='reviewtimes'`로 더했고, **2026-12-04에는 ex 맛슈랭 가이드(`michelin.dbro.i234.me`) 2,162곳을 `source='exmichelin'`으로 더했습니다.** 같은 날 22:10에는 지방행정 인허가(LOCALDATA)와 지도 API로 확인한 **영업 상태 판정 `place_verification`을 적재**했고, 2026-12-05부터 매일 03:00에 검토 큐 200건씩 순환 재검증합니다. 이력 테이블이라 원본 `restaurants` 행은 그대로이고, 목록·지도에서 폐업·휴업을 거르려면 `v_unified_open`(5,522곳)을 쓰면 됩니다.
 
 | 항목 | 값 |
 |---|---|
-| 구축 시각 | 2026-11-26 08:13 KST → 2026-12-01 13:40 갱신(커피숍 13곳) → 2026-12-04 18:20 갱신(ex 맛슈랭 2,162곳) → **2026-12-04 22:10 영업 확인(place_verification 5,605건) 적재** |
+| 구축 시각 | 2026-11-26 08:13 KST → 2026-12-01 13:40 갱신(커피숍 13곳) → 2026-12-04 18:20 갱신(ex 맛슈랭 2,162곳) → 2026-12-04 22:10 영업 확인 적재 → **2026-12-05 03:10 일일 순환 검증 1회차(200건)** |
 | 통합 맛집 | **5,817곳** (벨루가 1,699 + 맛집도감 1,943 + 리뷰타임스 13 + ex 맛슈랭 2,162) |
 | 중복 제거 고유 장소 | **5,605곳** (중복 193그룹·405행) |
-| 영업 상태 판정 | **5,605건** — 영업 확인 3,651 · 폐업 67 · 휴업 2 · 확인 필요(`conflict` 794 + `closed_candidate` 780) 1,574 · 미확인 311 |
-| 폐업·휴업 제외 목록 | **5,536곳** (`v_unified_open`) · 인허가 영업 확인만 **3,651곳** (`v_unified_open_verified`) |
+| 영업 상태 판정 | **5,605곳** (판정 이력 5,805행) — 영업 확인 3,715 · 폐업 81 · 휴업 2 · 확인 필요(`conflict` 794 + `closed_candidate` 702) 1,496 · 미확인 311 (2026-12-05 기준) |
+| 폐업·휴업 제외 목록 | **5,522곳** (`v_unified_open`) · 인허가 영업 확인만 **3,715곳** (`v_unified_open_verified`) |
 | 전체 장소(places) | 5,944건 (맛집 외 전시·행사 포함) |
 | 테마 | 39종 |
 | 좌표 확보 | **5,802 / 5,817 (99.7%)** (ex 맛슈랭 2,147/2,162) |
@@ -259,8 +259,8 @@ ex 맛슈랭은 등급(3스타 112 · 2스타 234 · 1스타 288 · 선정 1,528
 | `v_restaurants_by_hq` | ex 맛슈랭 본부×등급 통계 |
 | `v_place_current` | 사업장별 최신 영업 판정(소비 지점은 이 뷰만 봄) |
 | `v_place_needs_review` | 다시 볼 큐 — 신뢰도 낮은 폐업·휴업, 충돌, 폐업 후보 |
-| `v_unified_open` | 폐업·휴업만 숨긴 기본 목록 **5,536곳** (+ `verification_status`) — 미니앱이 쓰는 뷰 |
-| `v_unified_open_verified` | 인허가로 영업이 확인된 곳만 **3,651곳**(미확인·후보·충돌 제외) |
+| `v_unified_open` | 폐업·휴업만 숨긴 기본 목록 **5,522곳** (+ `verification_status`) — 미니앱이 쓰는 뷰 |
+| `v_unified_open_verified` | 인허가로 영업이 확인된 곳만 **3,715곳**(미확인·후보·충돌 제외) |
 
 ## SQL 예시
 
@@ -273,11 +273,11 @@ SELECT * FROM v_daegu_restaurants;
 SELECT name, source, sido_short, sigungu, food_category, address, latitude, longitude
 FROM v_unified_dedup WHERE sido_short='대구' AND food_category LIKE '%국밥%';
 
--- 영업 중인 곳만(폐업·휴업 69곳 제외 5,536곳), 판정 상태까지
+-- 영업 중인 곳만(폐업·휴업 83곳 제외 5,522곳), 판정 상태까지
 SELECT name, food_category, sigungu, address, verification_status
 FROM v_unified_open WHERE sido_short='대구' AND food_category LIKE '%국밥%';
 
--- 인허가로 영업이 확인된 곳만(3,651곳)
+-- 인허가로 영업이 확인된 곳만(3,715곳)
 SELECT name, sigungu, address FROM v_unified_open_verified WHERE sido_short='대구';
 
 -- 평점·영업시간까지 (맛집도감 수록분)
@@ -351,6 +351,14 @@ print(data['restaurants'][0]['extra']['business_hours'])
 - 행 ID는 `rt-coffee-01`~`rt-coffee-13`(아태 순위순), `source='reviewtimes'`, `kind='언론 선정'`, 테마 `apac-coffee-100`(아시아·태평양 100대 커피숍 2026)입니다.
 - 선택 지점: 모모스커피는 온천장 플래그십(오시게로 20), 빈브라더스는 상수동 서울 커피하우스, GML은 한남동 본점, 블랙업커피는 서면본점(서전로10번길 41), 커피플레이스는 봉황대 앞 중앙로 매장입니다.
 - 영업시간은 구글 지도 2026-12-01 값이며, 기사(2026-11-25) 표기와 다른 헤베커피·커피플레이스는 `info_rows`에 두 값을 함께 남겼습니다.
+
+## 2026-12-05 — 일일 순환 검증 (매일 200건)
+
+- 매일 03:00 예약 작업(`scheduled-actions/🍽️-맛집-db-일일-순환-검증`)이 검토 큐에서 200건씩 골라 구글 지도로 다시 봅니다. 최근 30일 안에 지도로 확인한 건은 건너뜁니다(순환).
+- 큐 우선순위: ① 잠정 `closed` ② `closed_candidate`(폐업일 최신순) ③ `conflict`. 결과는 `place_verification`에 새 행으로만 누적하고, 소비 지점은 `v_place_current`(최신)를 봅니다.
+- 판정 규칙: `closed_candidate` + 지도 OPERATIONAL → `active`(0.90) / + 지도 CLOSED_PERMANENTLY → `closed`(0.90) / 미검출 → 후보 유지. `conflict` + OPERATIONAL → `active`(0.90). 지도 `business_status`는 양방향으로 틀려서 지도만으로 폐업을 만들지 않습니다.
+- **2026-12-05 1회차**: 200건(전부 `closed_candidate`) — `active` 복구 64 · 신규 `closed` 14 · 후보 유지 122. 남은 큐 1,351건(30일 규칙 기준).
+- 도구: `work/food_pilot/phase2c/build_daily_queue.py`(큐 추출) · `verify_closed_maps.py`(지도 호출) · `apply_daily_verification.py`(판정·적재). 원응답은 `phase2c/daily/raw_2026-12-05/`에 캐시.
 
 ## 주의
 
