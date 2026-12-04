@@ -1,4 +1,4 @@
--- rwis_branches.db schema  (built 2026-12-04T11:42:12+09:00)
+-- rwis_branches.db schema  (built 2026-12-04T13:00:33+09:00)
 -- source: https://nonsan-ice-alert.vercel.app/data/branches.json
 -- ex-map: https://ex-map.duckdns.org/ (asset 20261204103007486)
 
@@ -11,7 +11,8 @@ CREATE TABLE branch_spans (
     km         REAL NOT NULL,              -- 구간 연장(km)
     nr         INTEGER NOT NULL DEFAULT 0, -- 원본 nr 플래그. 데이터상 '이 지사 소관 RWIS
                                            -- 구간이 없는 노선'과 정확히 일치(43/107)
-    sort_order INTEGER NOT NULL,           -- 지사 안에서의 원본 배열 순서
+    sort_order INTEGER NOT NULL,           -- 지사 안에서의 순서(원본 배열 순서 + 보완 행 삽입 위치)
+    origin     TEXT NOT NULL DEFAULT 'raw', -- 'raw'=원본 branches.json, 'supplement'=supplements.json 보완
     PRIMARY KEY (branch_id, road, from_ic, to_ic)
 );
 
@@ -20,9 +21,12 @@ CREATE TABLE branches (
     id         TEXT PRIMARY KEY,           -- 예: 'goryeong'
     name       TEXT NOT NULL,              -- 예: '고령지사'
     hq_id      TEXT NOT NULL REFERENCES headquarters(id),
-    binder_km  REAL NOT NULL,              -- 관할 노선 연장(km) 합, 원본 binderKm
+    binder_km  REAL NOT NULL,              -- 관할 노선 연장(km) 합 = 원본 binderKm + 보완 구간
+    binder_km_raw REAL,                    -- 원본 branches.json 의 binderKm (보완 전 값)
     rwis_km    REAL NOT NULL,              -- RWIS 콘존 계측 연장(km), 원본 rwisKm
     has_geo    INTEGER NOT NULL,           -- 지오 데이터(data/geo/{id}.json) 존재 여부 1/0
+    addr       TEXT,                       -- 지사 주소 (보완: supplements.json, 없으면 NULL)
+    tel        TEXT,                       -- 지사 전화번호 (보완: supplements.json, 없으면 NULL)
     sort_order INTEGER NOT NULL            -- 원본 branches.json 의 지사 배열 순서
 );
 
@@ -193,7 +197,8 @@ SELECT s.branch_id,
        s.km,
        s.nr,
        CASE s.nr WHEN 1 THEN 'RWIS구간없음' ELSE 'RWIS구간있음' END AS nr_label,
-       s.sort_order
+       s.sort_order,
+       s.origin
 FROM branch_spans s
 JOIN branches b ON b.id = s.branch_id
 JOIN headquarters h ON h.id = b.hq_id
@@ -206,11 +211,14 @@ SELECT b.id                                   AS branch_id,
        b.hq_id,
        h.name                                 AS hq_name,
        b.binder_km,
+       b.binder_km_raw,
        b.rwis_km,
        ROUND((SELECT COALESCE(SUM(r.len_m), 0) / 2000.0
               FROM rwis_sections r WHERE r.branch_id = b.id), 3) AS rwis_km_calc,
        ROUND(100.0 * b.rwis_km / NULLIF(b.binder_km, 0), 1) AS rwis_share_pct,
        (SELECT COUNT(*) FROM branch_spans s WHERE s.branch_id = b.id) AS span_count,
+       (SELECT COUNT(*) FROM branch_spans s
+         WHERE s.branch_id = b.id AND s.origin = 'supplement') AS supplement_span_count,
        (SELECT COUNT(*) FROM branch_spans s WHERE s.branch_id = b.id AND s.nr = 1) AS nr_span_count,
        ROUND((SELECT COALESCE(SUM(s.km), 0) FROM branch_spans s
               WHERE s.branch_id = b.id AND s.nr = 1), 2) AS nr_span_km,
@@ -220,7 +228,9 @@ SELECT b.id                                   AS branch_id,
        (SELECT COUNT(DISTINCT r.seg_id) FROM rwis_sections r WHERE r.branch_id = b.id) AS seg_count,
        (SELECT COUNT(*) FROM section_links l WHERE l.branch_id = b.id) AS link_count,
        (SELECT COALESCE(SUM(l.point_count), 0) FROM section_links l WHERE l.branch_id = b.id) AS point_count,
-       b.has_geo
+       b.has_geo,
+       b.addr,
+       b.tel
 FROM branches b
 JOIN headquarters h ON h.id = b.hq_id
 ORDER BY b.sort_order;

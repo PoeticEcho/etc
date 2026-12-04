@@ -812,6 +812,7 @@ def validate(db_path: str) -> list[str]:
         "x_management": "SELECT COUNT(*) FROM x_management",
         "x_facilities": "SELECT COUNT(*) FROM x_facilities",
         "x_cctv": "SELECT COUNT(*) FROM x_cctv",
+        "x_route_gaps": "SELECT COUNT(*) FROM x_route_gap",
     }
     for key, sql in checks.items():
         v = int(q(sql)[0][0])
@@ -859,7 +860,7 @@ def validate(db_path: str) -> list[str]:
     if far:
         problems.append(f"CCTV 투영 거리 1.5km 초과 {far}점")
 
-    # 함양울산선: EX-map 144.6 km vs 우리 관할 128.74 km (합천호IC~합천IC 공백 15.86)
+    # 함양울산선: EX-map 144.6 km ↔ 우리 관할 144.64 km (합천호IC~합천IC 보완 후)
     row = q("SELECT exmap_km, rwis_km, COALESCE(km_diff, 0) FROM v_x_route_coverage"
             " WHERE exmap_route='밀양울산선'")
     if not row:
@@ -868,6 +869,11 @@ def validate(db_path: str) -> list[str]:
         ex_km, our_km, diff = row[0]
         if abs((ex_km - our_km) - diff) > 0.02 and abs((our_km - ex_km) - diff) > 0.02:
             problems.append(f"함양울산선 km_diff 계산 불일치: {ex_km}-{our_km} vs {diff}")
+        if abs(diff) > 0.5:
+            problems.append(f"함양울산선 관할 연장 차이 {diff} km — 관할 행 확인 필요")
+        n = q("SELECT COUNT(*) FROM x_route_gap WHERE exmap_route='밀양울산선'")[0][0]
+        if n:
+            problems.append(f"함양울산선 이정 공백 {n}건 — branch_spans 보완 필요")
 
     conn.close()
     return problems

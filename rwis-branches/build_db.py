@@ -16,6 +16,10 @@ EX-map 레이어
     exmap_layer.py 가 ex-map.duckdns.org 의 정적 데이터(이정 중심선·관리구간·
     시설·CCTV 좌표)를 raw/exmap/ 에 보관하고 x_* 테이블·뷰를 같은 DB 에 만든다.
 
+보완 데이터
+    supplements.json 의 값(원본에 없거나 빈 관할 구간·지사 주소/전화)을 원본 적재
+    뒤에 적용한다. raw/ 는 그대로 두므로 --refresh 로 원본을 다시 받아도 보완이 유지된다.
+
 산출물(기본값)
     rwis_branches.db   SQLite DB (정규화 테이블 + 조회용 뷰 + 인덱스)
     branches.csv       지사 목록 (UTF-8 BOM)
@@ -118,6 +122,69 @@ def fetch_raw(refresh: bool = False) -> dict:
     return manifest
 
 
+# --------------------------------------------------------------------------- 보완 데이터
+SUPPLEMENT_FILE = os.path.join(HERE, "supplements.json")
+
+
+def load_supplements() -> dict:
+    """supplements.json — 원본에 없는/빈 값을 확인된 출처로 채우는 보완 목록."""
+    if not os.path.exists(SUPPLEMENT_FILE):
+        return {"branch_spans": [], "branches": []}
+    with open(SUPPLEMENT_FILE, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def apply_supplements(cur: sqlite3.Cursor) -> dict:
+    """원본 적재 뒤 보완값을 덮어쓴다. raw/ 는 건드리지 않는다.
+
+    - branches: addr·tel 을 채운다(원본에는 주소·전화 필드가 없다).
+    - branch_spans: 빠진 관할 구간을 'after' 행 뒤에 origin='supplement' 로 넣고,
+      그 지사의 binder_km 를 보완 연장만큼 올린다(원본 값은 binder_km_raw).
+    """
+    sup = load_supplements()
+    applied = {"branches": [], "branch_spans": []}
+
+    for b in sup.get("branches", []):
+        cur.execute("UPDATE branches SET addr=?, tel=? WHERE id=?",
+                    (b.get("addr"), b.get("tel"), b["id"]))
+        if cur.rowcount != 1:
+            raise ValueError(f"supplements: 없는 지사 {b['id']}")
+        applied["branches"].append(b["id"])
+
+    for s in sup.get("branch_spans", []):
+        bid, road, f, t = s["branch_id"], s["road"], s["from"], s["to"]
+        dup = cur.execute(
+            "SELECT 1 FROM branch_spans WHERE branch_id=? AND road=? AND from_ic=? AND to_ic=?",
+            (bid, road, f, t)).fetchone()
+        if dup:
+            print(f"  ! supplements: 이미 있는 구간 {bid} {road} {f}~{t} — 건너뜀",
+                  file=sys.stderr)
+            continue
+        after = s.get("after")
+        if after:
+            row = cur.execute(
+                "SELECT sort_order FROM branch_spans"
+                " WHERE branch_id=? AND road=? AND from_ic=? AND to_ic=?",
+                (bid, *after)).fetchone()
+            if not row:
+                raise ValueError(f"supplements: after 구간이 없다 {bid} {after}")
+            pos = row[0] + 1
+            cur.execute("UPDATE branch_spans SET sort_order = sort_order + 1"
+                        " WHERE branch_id=? AND sort_order >= ?", (bid, pos))
+        else:
+            pos = cur.execute("SELECT COALESCE(MAX(sort_order), 0) + 1"
+                              " FROM branch_spans WHERE branch_id=?", (bid,)).fetchone()[0]
+        cur.execute(
+            "INSERT INTO branch_spans(branch_id, road, from_ic, to_ic, km, nr, sort_order, origin)"
+            " VALUES (?,?,?,?,?,?,?, 'supplement')",
+            (bid, road, f, t, float(s["km"]), 1 if s.get("nr") else 0, pos))
+        cur.execute("UPDATE branches SET binder_km = ROUND(binder_km + ?, 2) WHERE id=?",
+                    (float(s["km"]), bid))
+        applied["branch_spans"].append(f"{bid} {road} {f}~{t}")
+
+    return applied
+
+
 # --------------------------------------------------------------------------- 스키마
 SCHEMA = """
 PRAGMA journal_mode = DELETE;
@@ -152,9 +219,12 @@ CREATE TABLE branches (
     id         TEXT PRIMARY KEY,           -- 예: 'goryeong'
     name       TEXT NOT NULL,              -- 예: '고령지사'
     hq_id      TEXT NOT NULL REFERENCES headquarters(id),
-    binder_km  REAL NOT NULL,              -- 관할 노선 연장(km) 합, 원본 binderKm
+    binder_km  REAL NOT NULL,              -- 관할 노선 연장(km) 합 = 원본 binderKm + 보완 구간
+    binder_km_raw REAL,                    -- 원본 branches.json 의 binderKm (보완 전 값)
     rwis_km    REAL NOT NULL,              -- RWIS 콘존 계측 연장(km), 원본 rwisKm
     has_geo    INTEGER NOT NULL,           -- 지오 데이터(data/geo/{id}.json) 존재 여부 1/0
+    addr       TEXT,                       -- 지사 주소 (보완: supplements.json, 없으면 NULL)
+    tel        TEXT,                       -- 지사 전화번호 (보완: supplements.json, 없으면 NULL)
     sort_order INTEGER NOT NULL            -- 원본 branches.json 의 지사 배열 순서
 );
 CREATE INDEX idx_branches_hq ON branches(hq_id);
@@ -168,7 +238,8 @@ CREATE TABLE branch_spans (
     km         REAL NOT NULL,              -- 구간 연장(km)
     nr         INTEGER NOT NULL DEFAULT 0, -- 원본 nr 플래그. 데이터상 '이 지사 소관 RWIS
                                            -- 구간이 없는 노선'과 정확히 일치(43/107)
-    sort_order INTEGER NOT NULL,           -- 지사 안에서의 원본 배열 순서
+    sort_order INTEGER NOT NULL,           -- 지사 안에서의 순서(원본 배열 순서 + 보완 행 삽입 위치)
+    origin     TEXT NOT NULL DEFAULT 'raw', -- 'raw'=원본 branches.json, 'supplement'=supplements.json 보완
     PRIMARY KEY (branch_id, road, from_ic, to_ic)
 );
 CREATE INDEX idx_spans_road ON branch_spans(road);
@@ -212,11 +283,14 @@ SELECT b.id                                   AS branch_id,
        b.hq_id,
        h.name                                 AS hq_name,
        b.binder_km,
+       b.binder_km_raw,
        b.rwis_km,
        ROUND((SELECT COALESCE(SUM(r.len_m), 0) / 2000.0
               FROM rwis_sections r WHERE r.branch_id = b.id), 3) AS rwis_km_calc,
        ROUND(100.0 * b.rwis_km / NULLIF(b.binder_km, 0), 1) AS rwis_share_pct,
        (SELECT COUNT(*) FROM branch_spans s WHERE s.branch_id = b.id) AS span_count,
+       (SELECT COUNT(*) FROM branch_spans s
+         WHERE s.branch_id = b.id AND s.origin = 'supplement') AS supplement_span_count,
        (SELECT COUNT(*) FROM branch_spans s WHERE s.branch_id = b.id AND s.nr = 1) AS nr_span_count,
        ROUND((SELECT COALESCE(SUM(s.km), 0) FROM branch_spans s
               WHERE s.branch_id = b.id AND s.nr = 1), 2) AS nr_span_km,
@@ -226,7 +300,9 @@ SELECT b.id                                   AS branch_id,
        (SELECT COUNT(DISTINCT r.seg_id) FROM rwis_sections r WHERE r.branch_id = b.id) AS seg_count,
        (SELECT COUNT(*) FROM section_links l WHERE l.branch_id = b.id) AS link_count,
        (SELECT COALESCE(SUM(l.point_count), 0) FROM section_links l WHERE l.branch_id = b.id) AS point_count,
-       b.has_geo
+       b.has_geo,
+       b.addr,
+       b.tel
 FROM branches b
 JOIN headquarters h ON h.id = b.hq_id
 ORDER BY b.sort_order;
@@ -309,7 +385,8 @@ SELECT s.branch_id,
        s.km,
        s.nr,
        CASE s.nr WHEN 1 THEN 'RWIS구간없음' ELSE 'RWIS구간있음' END AS nr_label,
-       s.sort_order
+       s.sort_order,
+       s.origin
 FROM branch_spans s
 JOIN branches b ON b.id = s.branch_id
 JOIN headquarters h ON h.id = b.hq_id
@@ -358,13 +435,13 @@ def build(db_path: str, do_csv: bool = True) -> dict:
         geo_by_branch[b["id"]] = geo
 
     br_rows = [
-        (b["id"], b["name"], b["hq"], float(b["binderKm"]), float(b["rwisKm"]),
-         1 if geo_by_branch[b["id"]] else 0, i + 1)
+        (b["id"], b["name"], b["hq"], float(b["binderKm"]), float(b["binderKm"]),
+         float(b["rwisKm"]), 1 if geo_by_branch[b["id"]] else 0, i + 1)
         for i, b in enumerate(branches)
     ]
     cur.executemany(
-        "INSERT INTO branches(id, name, hq_id, binder_km, rwis_km, has_geo, sort_order)"
-        " VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO branches(id, name, hq_id, binder_km, binder_km_raw, rwis_km, has_geo, sort_order)"
+        " VALUES (?,?,?,?,?,?,?,?)",
         br_rows,
     )
 
@@ -381,6 +458,10 @@ def build(db_path: str, do_csv: bool = True) -> dict:
         " VALUES (?,?,?,?,?,?,?)",
         span_rows,
     )
+
+    # --- 보완 데이터 (원본에 빠진 관할 구간·지사 연락처)
+    applied = apply_supplements(cur)
+    spans_raw = len(span_rows)
 
     # --- RWIS 구간 (원본 중복 id 제거, 중복 횟수 보존)
     seen = {}
@@ -452,7 +533,10 @@ def build(db_path: str, do_csv: bool = True) -> dict:
         "branches": len(br_rows),
         "branches_with_rwis": sum(1 for b in branches if b["sections"]),
         "branches_with_geo": sum(1 for b in branches if geo_by_branch[b["id"]]),
-        "spans": len(span_rows),
+        "spans": len(span_rows) + len(applied["branch_spans"]),
+        "spans_raw": spans_raw,
+        "spans_supplement": len(applied["branch_spans"]),
+        "branch_contacts": len(applied["branches"]),
         "spans_nr": sum(1 for r in span_rows if r[5] == 1),
         "sections_raw": sum(len(b["sections"]) for b in branches),
         "sections": len(sec_rows),
@@ -461,8 +545,8 @@ def build(db_path: str, do_csv: bool = True) -> dict:
         "links": len(link_rows),
         "points": sum(r[4] for r in link_rows),
         "roads": len({r[3] for r in sec_rows}),
-        "binder_km": round(sum(r[3] for r in br_rows), 2),
-        "rwis_km": round(sum(r[4] for r in br_rows), 2),
+        "binder_km": cur.execute("SELECT ROUND(SUM(binder_km), 2) FROM branches").fetchone()[0],
+        "rwis_km": cur.execute("SELECT ROUND(SUM(rwis_km), 2) FROM branches").fetchone()[0],
         "sections_missing_geo": len(missing_geo),
         "geo_sections_not_in_branches": len(files_no_section),
     }
@@ -474,6 +558,8 @@ def build(db_path: str, do_csv: bool = True) -> dict:
         ("fetched_at", str(manifest.get("fetched_at", ""))),
         ("built_at", datetime.now(KST).isoformat(timespec="seconds")),
         ("builder", "rwis-branches/build_db.py"),
+        ("supplement_file", "supplements.json"),
+        ("supplement_updated", str(load_supplements().get("updated", ""))),
     ] + [(f"count_{k}", str(v)) for k, v in stats.items()]
     cur.executemany("INSERT INTO meta(key, value) VALUES (?,?)", meta_rows)
 
@@ -483,16 +569,18 @@ def build(db_path: str, do_csv: bool = True) -> dict:
     if do_csv:
         out = os.path.dirname(os.path.abspath(db_path))
         write_csv(cur, "branches.csv",
-                  ["branch_id", "branch_name", "hq_id", "hq_name", "binder_km", "rwis_km",
-                   "rwis_km_calc", "rwis_share_pct", "section_count", "seg_count", "link_count",
-                   "point_count", "span_count", "has_geo"],
-                  "SELECT branch_id, branch_name, hq_id, hq_name, binder_km, rwis_km,"
-                  " rwis_km_calc, rwis_share_pct, section_count, seg_count, link_count,"
-                  " point_count, span_count, has_geo FROM v_branch_summary", out)
+                  ["branch_id", "branch_name", "hq_id", "hq_name", "binder_km", "binder_km_raw",
+                   "rwis_km", "rwis_km_calc", "rwis_share_pct", "section_count", "seg_count",
+                   "link_count", "point_count", "span_count", "supplement_span_count", "has_geo",
+                   "addr", "tel"],
+                  "SELECT branch_id, branch_name, hq_id, hq_name, binder_km, binder_km_raw,"
+                  " rwis_km, rwis_km_calc, rwis_share_pct, section_count, seg_count, link_count,"
+                  " point_count, span_count, supplement_span_count, has_geo, addr, tel"
+                  " FROM v_branch_summary", out)
         write_csv(cur, "spans.csv",
                   ["branch_id", "branch_name", "hq_id", "hq_name", "road", "from_ic", "to_ic",
-                   "km", "nr"],
-                  "SELECT branch_id, branch_name, hq_id, hq_name, road, from_ic, to_ic, km, nr"
+                   "km", "nr", "origin"],
+                  "SELECT branch_id, branch_name, hq_id, hq_name, road, from_ic, to_ic, km, nr, origin"
                   " FROM v_branch_spans ORDER BY branch_id, sort_order", out)
         write_csv(cur, "rwis_sections.csv",
                   ["section_id", "seg_id", "branch_id", "branch_name", "hq_id", "hq_name", "road",
@@ -587,6 +675,19 @@ def validate(db_path: str) -> list[str]:
             dup_based.append(bid)
             continue
         problems.append(f"rwis_km 근사 불일치 {bid}: {b} vs 고유합 {su} / 중복포함 {sd}")
+
+    # supplements.json 보완이 그대로 반영됐는지
+    sup = load_supplements()
+    for s in sup.get("branch_spans", []):
+        n = q("SELECT COUNT(*) FROM branch_spans WHERE branch_id=? AND road=? AND from_ic=?"
+              " AND to_ic=? AND origin='supplement'",
+              s["branch_id"], s["road"], s["from"], s["to"])[0][0]
+        if n != 1:
+            problems.append(f"보완 구간 미반영 {s['branch_id']} {s['road']} {s['from']}~{s['to']}")
+    for b in sup.get("branches", []):
+        row = q("SELECT addr, tel FROM branches WHERE id=?", b["id"])
+        if not row or not row[0][0] or not row[0][1]:
+            problems.append(f"보완 지사 정보 미반영 {b['id']}")
 
     # 지오 있는 지사는 링크가 있어야 함
     for bid, hg, lc in q("SELECT b.id, b.has_geo, COUNT(l.section_id) FROM branches b"
