@@ -4,9 +4,10 @@
 [도로살얼음 위험경보](https://nonsan-ice-alert.vercel.app/)가 공개하는 JSON을 전수 수집해 SQLite 하나와 CSV 세 장으로 묶었습니다.
 2026-12-04 에는 [EX-map](https://ex-map.duckdns.org/)의 이정 중심선·시설·CCTV 좌표를 같은 DB 에 `x_*` 레이어로 더해, 함양울산선 신규 구간과 CCTV·비상연결로를 나란히 볼 수 있게 했습니다(7절).
 같은 날 성보 님이 알려 준 **합천호IC~합천IC 15.9 km 관할(부산경남본부 합천지사)** 과 지사 주소·전화번호를 `supplements.json` 보완으로 넣어, 함양울산선 관할 공백을 메웠습니다(8절).
+2026-12-18 에는 EX-map 갱신을 반영했습니다 — **긴급구조 1,428점** 신규 카테고리, 휴게소에 **졸음쉼터 251점** 추가(507점), CCTV 소스를 매시간 갱신 **`cctv_catalog.js`**(4,855점, 그중 `missing_since` 108점)로 교체, IC/JC 637건 재키·복수 노선 `sub` 보강(울주JC **밀양울산선 144.4 km**), 함양울산선 신규 구간 CCTV **108점**(7.7절).
 
 - 기준 원본 생성 시각: `2026-12-01T11:33:06.823Z` (원본 `branches.json`의 `generatedAt`)
-- 내려받은 시각: `2026-12-03 15:30 KST` (EX-map 레이어는 `2026-12-04 11:35 KST`, 자산 버전 `20261204103007486`)
+- 내려받은 시각: `2026-12-03 15:30 KST` (EX-map 레이어는 `2026-12-18 14:38 KST`, 자산 버전 `20261212080443924`)
 - 지사별 지오 파일 61개 전수 조회 (HTTP 200 / 61, 404·빈 응답 없음 — 13개 지사는 `{}`)
 
 ## 1. 수집 출처
@@ -17,11 +18,11 @@
 | 지사별 지오메트리 | `https://nonsan-ice-alert.vercel.app/data/geo/{branch_id}.json` | 구간 ID → `[링크 ID, [폴리라인…]]` 목록 |
 | EX-map 이정 중심선 | `https://ex-map.duckdns.org/data.js` | `MILEPOST_DATA` — 노선 61개, 0.1 km 간격 52,074점 |
 | EX-map 지사 관리구간 | `https://ex-map.duckdns.org/management_meta.js` | `MANAGEMENT_META` — 노선·지사·이정 범위 112행 |
-| EX-map 시설 | `https://ex-map.duckdns.org/facilities_data_lazy_*.js` | IC/JC 637 · 비상연결로 226 · 휴게소 256 · 터널 677 · TG 535 · 영업소(EX) 465 |
-| EX-map CCTV 좌표 | `https://ex-map.duckdns.org/cctv_api_coords.js` | 국가교통정보센터 CCTV 4,491점(노선 표기 포함) |
+| EX-map 시설 | `https://ex-map.duckdns.org/facilities_data_lazy_*.js` | IC/JC 637 · 비상연결로 226 · 휴게소 507(그중 졸음쉼터 251) · 터널 677 · TG 535 · 영업소(EX) 465 · 긴급구조 1,428 |
+| EX-map CCTV 카탈로그 | `https://ex-map.duckdns.org/cctv_catalog.js` | 국가교통정보센터 CCTV **4,855점** — 실표출 4,747점 + `missing_since`(ITS API 일시 미제공) 108점. 매시간 :45 갱신. 사이트가 `cctv_api_coords.js` 뒤에 이 파일을 같은 전역변수로 덮어쓰므로 **실제로 표출하는 목록은 이 파일**이다 |
 
 원본은 `raw/branches.json`, `raw/geo/{지사ID}.json`(61개, 빈 응답 포함)에 그대로 보관했고, 수집 결과는 `raw/fetch_manifest.json`에 남겼습니다.
-EX-map 파일은 `raw/exmap/source/`(data.js·management_meta.js·facilities_data.js·cctv_api_coords.js)와 `raw/exmap/facilities.json`(233개 시설 청크 병합)에 보관하고 `raw/exmap/fetch_manifest.json`에 자산 버전·HTTP·SHA-256·통계를 남깁니다.
+EX-map 파일은 `raw/exmap/source/`(data.js·management_meta.js·facilities_data.js·cctv_catalog.js)와 `raw/exmap/facilities.json`(284개 시설 청크 병합)에 보관하고 `raw/exmap/fetch_manifest.json`에 자산 버전·HTTP·SHA-256·통계를 남깁니다.
 실시간 위험도는 이 사이트의 `/api/hazard`가 따로 내려주며, **키 체계가 이 DB와 같아 바로 조인됩니다**(5절 참고).
 
 ## 2. 한눈에 보는 통계
@@ -41,8 +42,9 @@ EX-map 파일은 `raw/exmap/source/`(data.js·management_meta.js·facilities_dat
 | RWIS 계측 연장 합(`rwis_km`) | **3,204.25 km** (69.7%) |
 | EX-map 노선(`x_routes`) | **61** / 이정 중심선 **52,074점** (0.1 km 간격, 합 5,290.9 km) |
 | EX-map ↔ 우리 관할노선 | **43개 노선 대응**, **18개는 우리 DB 관할 행 없음** |
-| EX-map 시설(`x_facilities`) | **2,796점** (IC/JC 637 · 터널 677 · TG 535 · 영업소 465 · 휴게소 256 · 비상연결로 226) |
-| EX-map CCTV(`x_cctv`) | **4,491점** (그중 3,789점에 이정 투영값, 84.4%) |
+| EX-map 시설(`x_facilities`) | **4,475점** (IC/JC 637 · 터널 677 · TG 535 · 영업소 465 · 휴게소 507(졸음쉼터 251) · 비상연결로 226 · 긴급구조 1,428) |
+| EX-map 시설 노선별 이정(`x_facility_routes`) | **3,234행** — 이정 있는 시설 3,145점 + 복수 노선 교차점(IC/JC 100곳)의 다른 노선 표기 |
+| EX-map CCTV(`x_cctv`) | **4,855점** — 실표출 **4,747점** + `missing_since`(일시 미제공) 108점. 실표출 중 4,047점(85.3%)에 이정 투영값 |
 | 이정 커버리지 공백(`x_route_gap`) | **0곳** — 함양울산선 합천호IC~합천IC 15.9 km 는 2026-12-04 보완으로 해소 |
 
 ### 본부별
@@ -155,22 +157,22 @@ RWIS 구간이 없는 13개 지사: 인천·파주·동서울·용인·춘천·�
 
 | 파일 | 크기 | 설명 |
 |---|---:|---|
-| `rwis_branches.db` | 10.6 MB | SQLite DB — 테이블 13, 뷰 10, 인덱스 11 |
+| `rwis_branches.db` | 11.8 MB | SQLite DB — 테이블 14, 뷰 11, 인덱스 12 |
 | `rwis_sections.csv` | 100 KB | RWIS 콘존 구간 849행 (지사·본부 이름 포함) |
 | `spans.csv` | 10 KB | 관할 노선 108행 (`origin`으로 원본/보완 구분) |
 | `branches.csv` | 6.3 KB | 지사 61행 요약 (주소·전화·보완 구간 수 포함) |
 | `supplements.json` | 1.0 KB | 원본에 없는 관할 구간과 지사 주소·전화 보완 (8절) |
-| `exmap_routes.csv` | 6.3 KB | EX-map 노선 61행 ↔ 우리 관할노선 대응·연장 비교 |
-| `exmap_facilities.csv` | 409 KB | EX-map 시설 2,796행 (IC/JC·비상연결로·휴게소·터널·TG·영업소) |
-| `exmap_cctv.csv` | 382 KB | EX-map CCTV 4,491행 (노선 표기·이정 투영값·좌표) |
-| `build_db.py` | 34 KB | 원본 JSON → DB/CSV 재생성 스크립트 (`supplements.json` 적용 포함) |
-| `exmap_layer.py` | 39 KB | EX-map 정적 데이터 수집·정규화·`x_*` 레이어 빌더 |
-| `schema.sql` | 15 KB | 빌드된 스키마 덤프 (테이블·뷰·인덱스) |
+| `exmap_routes.csv` | 6.5 KB | EX-map 노선 61행 ↔ 우리 관할노선 대응·연장 비교 (시설·실표출 CCTV·미제공 CCTV 수) |
+| `exmap_facilities.csv` | 758 KB | EX-map 시설 4,475행 (IC/JC·비상연결로·휴게소·터널·TG·영업소·긴급구조) |
+| `exmap_cctv.csv` | 434 KB | EX-map CCTV 4,855행 (노선 표기·이정 투영값·좌표·`missing_since`) |
+| `build_db.py` | 35 KB | 원본 JSON → DB/CSV 재생성 스크립트 (`supplements.json` 적용 포함) |
+| `exmap_layer.py` | 46 KB | EX-map 정적 데이터 수집·정규화·`x_*` 레이어 빌더 |
+| `schema.sql` | 17 KB | 빌드된 스키마 덤프 (테이블·뷰·인덱스) |
 | `raw/branches.json` | 109 KB | 원본 본부·지사·구간 JSON |
 | `raw/geo/*.json` | 2.6 MB | 지사별 지오메트리 61개 (빈 응답 13개 포함 `{}`) |
 | `raw/fetch_manifest.json` | 8.1 KB | 수집 시각·HTTP 코드·바이트·지오 구간 수 기록 |
-| `raw/exmap/source/*.js` | 3.4 MB | EX-map 원본 4파일(data·관리구간·시설목록·CCTV) |
-| `raw/exmap/facilities.json` | 1.5 MB | EX-map 시설 청크 233개 병합본 |
+| `raw/exmap/source/*.js` | 4.6 MB | EX-map 원본 4파일(data·관리구간·시설목록·CCTV 카탈로그) |
+| `raw/exmap/facilities.json` | 2.2 MB | EX-map 시설 청크 284개 병합본 |
 | `raw/exmap/fetch_manifest.json` | 2.0 KB | EX-map 자산 버전·수집 시각·SHA-256·건수 |
 
 ### 재생성
@@ -181,7 +183,7 @@ python3 build_db.py --refresh  # 원본 사이트에서 다시 내려받아 raw/
 python3 build_db.py --no-exmap # EX-map 레이어 없이 기존 6개 테이블만 빌드
 ```
 
-빌드 끝에 자동 검증이 돌고, 문제가 있으면 종료 코드 1로 실패합니다(지사별 `binder_km` = 노선 km 합, `rwis_km` = 구간 연장 합÷2, 지오 보유 지사는 링크 필수, 모든 구간에 링크 존재, bbox 한반도 범위, `coords_json` 파싱, EX-map 노선별 점 수·이정 범위·시설 이정 범위·CCTV 투영 거리, **`supplements.json` 보완 반영 여부와 함양울산선 이정 공백 0**).
+빌드 끝에 자동 검증이 돌고, 문제가 있으면 종료 코드 1로 실패합니다(지사별 `binder_km` = 노선 km 합, `rwis_km` = 구간 연장 합÷2, 지오 보유 지사는 링크 필수, 모든 구간에 링크 존재, bbox 한반도 범위, `coords_json` 파싱, EX-map 노선별 점 수·이정 범위·시설 이정 범위·CCTV 투영 거리, `x_facility_routes` 누락·고아 행, 실표출+`missing_since`=전체, **`supplements.json` 보완 반영 여부와 함양울산선 이정 공백 0**).
 
 ## 4. 스키마
 
@@ -204,7 +206,8 @@ x_route_alias   exmap_route · rwis_road · display_name · one_to_one · note
 x_management    route · management_route · hq · branch · section ·
                 managed_from · managed_to · from_km · to_km · length_km · boundary
 x_facilities    gid · category · route · name · mp_km · marker · area · lat · lon · sub · extra_json
-x_cctv          gid · route_label · route_norm · name · lat · lon · mp_km · offset_m
+x_facility_routes  gid · seq · route · mp_km   -- 시설이 걸린 노선별 이정(sub 의 복수 노선 표기)
+x_cctv          gid · route_label · route_norm · name · lat · lon · mp_km · offset_m · missing_since
 x_route_gap     exmap_route · rwis_road · gap_from_km · gap_to_km · gap_km · after_span · before_span · note
 ```
 
@@ -212,8 +215,9 @@ x_route_gap     exmap_route · rwis_road · gap_from_km · gap_to_km · gap_km �
 - **`x_route_points`(52,074)** — 0.1 km 간격 이정 좌표. `mp`가 이정(km), `lat`·`lon`은 WGS84.
 - **`x_route_alias`(61)** — EX-map 노선명과 우리 `branch_spans.road`의 수동 대응표. `one_to_one=1`만 두 데이터의 연장을 직접 비교합니다.
 - **`x_management`(112)** — EX-map 의 지사별 관리구간(수작업 CSV H~M 기준). `branch`가 `A지사 | B지사`면 경계 이정입니다.
-- **`x_facilities`(2,796)** — IC/JC·비상연결로·휴게소·터널·TG·영업소. `mp_km`는 원문 `sub`에서 읽은 이정, `marker`는 방향 표기(`서울`·`울산`·`기점`·`종점` 등). 영업소(EX)는 주소만 있어 `mp_km`가 없습니다.
-- **`x_cctv`(4,491)** — 국가교통정보센터 CCTV. `route_label`은 원문 `[괄호]` 표기, `route_norm`은 EX-map 노선으로 정규화한 값, `mp_km`·`offset_m`은 노선 중심선에 투영한 이정과 거리입니다(1.5 km 넘게 벗어나면 이정을 비웁니다).
+- **`x_facilities`(4,475)** — IC/JC·비상연결로·휴게소(졸음쉼터 251 포함)·터널·TG·영업소·긴급구조. `mp_km`는 원문 `sub`에서 읽은 이정, `marker`는 방향 표기(`서울`·`울산`·`기점`·`종점` 등). 영업소(EX)는 주소만 있어 `mp_km`가 없고, 긴급구조 1,428점 중 563점만 노선·이정이 붙고 865점은 주소만 있습니다(`route` NULL).
+- **`x_facility_routes`(3,234)** — 시설이 걸린 노선별 이정. `sub`에 `광주대구선 110.5Km / 밀양울산선 9.5Km`처럼 여러 노선이 적힌 IC/JC 100곳(2026-12-18 갱신)을 `seq` 순서(1=gid 대표 노선)로 펼쳤습니다. `x_facilities.route` 하나만으로는 밀양울산선·광주대구선의 교차점 목록과 이정 공백 계산이 빠지므로 `v_x_hamyang_ulsan`과 `x_route_gap` 계산이 이 표를 씁니다.
+- **`x_cctv`(4,855)** — 국가교통정보센터 CCTV 카탈로그(`cctv_catalog.js`). `route_label`은 원문 `[괄호]` 표기, `route_norm`은 EX-map 노선으로 정규화한 값, `mp_km`·`offset_m`은 노선 중심선에 투영한 이정과 거리입니다(1.5 km 넘게 벗어나면 이정을 비웁니다). **`missing_since`가 NULL이면 실표출**, 값이 있으면 그 시각부터 ITS API가 그 점을 주지 않는다는 뜻입니다(108점 — 서울양양선 42·수원광명선 20·제2순환선 20·평택화성선 10 등). 행은 지우지 않고 보존하므로 API가 다시 주면 값만 비면 됩니다.
 - **`x_route_gap`(0)** — 우리 관할구간을 EX-map IC/JC 이정에 고정해 보고, 사이가 끊긴 곳을 기록합니다. 2026-12-04 보완 전에는 함양울산선 합천호IC~합천IC 15.9 km 한 곳이었고, 지금은 0행입니다.
 
 - **`headquarters`(9)** — 지역본부. `sort_order`는 원본 배열 순서.
@@ -231,14 +235,15 @@ x_route_gap     exmap_route · rwis_road · gap_from_km · gap_to_km · gap_km �
 | `v_rwis_sections_detail` | 849 | 구간 + 지사·본부 이름 + 지오 집계 + **`coords_json` 합본** (지도 그리기용) |
 | `v_segment_summary` | 425 | 방향쌍(E/S) 한 줄: `e_name`, `s_name`, `len_m`, `approx` |
 | `v_branch_spans` | 108 | 관할 노선 + `nr_label`('RWIS구간없음'/'RWIS구간있음') + `origin`('raw'/'supplement') |
-| `v_x_facility_counts` | 6 | EX-map 시설 카테고리별 건수·이정 보유 수·노선 수 |
-| `v_x_route_coverage` | 61 | EX-map 노선 ↔ 우리 관할노선 대응, 이정 범위, 관할 연장 차이(`km_diff`), 시설·CCTV 수 |
-| `v_x_hamyang_ulsan` | 149 | 함양울산선 IC/JC·터널·CCTV를 이정 순으로 (`new_section=1`이 함양~창녕 신규 구간) |
-| `v_x_cctv_route_stats` | 82 | CCTV 노선 표기별 건수·이정 투영 성공 수·이정 범위 |
+| `v_x_facility_counts` | 7 | EX-map 시설 카테고리별 건수·이정 보유 수·노선 수 (긴급구조 포함) |
+| `v_x_route_coverage` | 61 | EX-map 노선 ↔ 우리 관할노선 대응, 이정 범위, 관할 연장 차이(`km_diff`), 시설 수, 실표출 CCTV(`cctv_count`)·미제공 CCTV(`cctv_missing_count`) 수 |
+| `v_x_cctv_active` | 4,747 | **실표출 CCTV**(`missing_since IS NULL`). 사이트 `app.js`가 `missing_since` 점을 걸러내는 것과 같은 기준 |
+| `v_x_hamyang_ulsan` | 310 | 함양울산선 IC/JC 12·터널 47·실표출 CCTV 251을 이정 순으로 (`new_section=1`이 함양~창녕 신규 구간 — IC/JC 6·CCTV 108) |
+| `v_x_cctv_route_stats` | 82 | CCTV 노선 표기별 건수(`n`)·실표출(`n_active`)·미제공(`n_missing`)·이정 투영 성공 수·이정 범위(실표출 기준) |
 | `v_x_route_gap` | 0 | 이정 커버리지 공백(관할 행이 끊긴 곳 — 2026-12-04 보완으로 해소) |
 
 인덱스: `branches(hq_id)`, `branch_spans(road)`, `rwis_sections(branch_id)`, `rwis_sections(seg_id)`, `rwis_sections(road)`, `section_links(branch_id)`, `section_links(link_id)`,
-`x_management(branch)`, `x_facilities(route, category)`, `x_facilities(mp_km)`, `x_cctv(route_norm)`.
+`x_management(branch)`, `x_facilities(route, category)`, `x_facilities(mp_km)`, `x_facility_routes(route, mp_km)`, `x_cctv(route_norm)`.
 
 ## 5. `bionda` 확장용 쿼리 예시
 
@@ -342,9 +347,10 @@ JOIN hazard h ON json_extract(h.body, '$.linkLevels."' || l.link_id || '"') >= 3
 
 원본 사이트: [도로살얼음 위험경보](https://nonsan-ice-alert.vercel.app/) — 기상청 RWIS 기반 살얼음 위험 단계와 웹 푸시 알림을 제공하는 공개 서비스.
 
-## 7. EX-map 갱신 반영 (2026-12-04)
+## 7. EX-map 갱신 반영 (2026-12-04 추가 · 2026-12-18 갱신)
 
-[EX-map](https://ex-map.duckdns.org/)이 2026-12-03 09:54 생성본(자산 버전 `20261204103007486`)으로 내려주는 정적 데이터를 받아, 기존 6개 테이블 옆에 `x_*` 레이어로 붙였습니다. 기존 테이블은 원본(도로살얼음 위험경보) 값 그대로이고, EX-map 자료는 별도 테이블에만 넣어 서로 덮어쓰지 않습니다.
+[EX-map](https://ex-map.duckdns.org/)이 내려주는 정적 데이터를 받아, 기존 6개 테이블 옆에 `x_*` 레이어로 붙였습니다. 기존 테이블은 원본(도로살얼음 위험경보) 값 그대로이고, EX-map 자료는 별도 테이블에만 넣어 서로 덮어쓰지 않습니다.
+처음 붙인 것은 2026-12-03 09:54 생성본(자산 버전 `20261204103007486`)이고, **2026-12-18 14:38 수집본(자산 버전 `20261212080443924`)** 으로 다시 빌드했습니다. `data.js`·`management_meta.js`는 해시까지 같아 노선·이정·관리구간은 변동이 없고, 바뀐 것은 시설·CCTV입니다(7.7절).
 
 ### 7.1 새로 들어온 자료
 
@@ -352,11 +358,12 @@ JOIN hazard h ON json_extract(h.body, '$.linkLevels."' || l.link_id || '"') >= 3
 |---|---:|---|
 | 이정 중심선 (`x_routes`·`x_route_points`) | 61 노선 / 52,074점 | 0.1 km 간격, 노선 연장 합 5,290.9 km |
 | 지사 관리구간 (`x_management`) | 112행 / 46개 노선 | 수작업 CSV H~M 기준, 경계 이정은 `boundary=1` |
-| 시설 (`x_facilities`) | 2,796점 | IC/JC 637 · 터널 677 · TG 535 · 영업소 465 · 휴게소 256 · 비상연결로 226 |
-| CCTV (`x_cctv`) | 4,491점 | 3,789점(84.4%)에 이정 투영값, 702점은 이정 없음 |
+| 시설 (`x_facilities`) | 4,475점 | IC/JC 637 · 터널 677 · TG 535 · 영업소 465 · 휴게소 507(졸음쉼터 251) · 비상연결로 226 · 긴급구조 1,428 |
+| 시설 노선별 이정 (`x_facility_routes`) | 3,234행 | 이정 있는 시설 3,145점 + 복수 노선 교차점(IC/JC 100곳)의 다른 노선 표기 |
+| CCTV (`x_cctv`) | 4,855점 | 실표출 **4,747점**(4,047점, 85.3%에 이정 투영값·700점은 이정 없음) + `missing_since` 108점 |
 | 노선 대응표 (`x_route_alias`) | 61행 | 43개 노선이 우리 `branch_spans.road`와 대응, 18개는 우리 DB에 관할 행 없음 |
 
-원본 파일은 `raw/exmap/source/`(4개)와 `raw/exmap/facilities.json`(시설 청크 233개 병합)에 보관합니다. `python3 build_db.py --refresh` 로 다시 받습니다.
+원본 파일은 `raw/exmap/source/`(4개)와 `raw/exmap/facilities.json`(시설 청크 284개 병합)에 보관합니다. `python3 build_db.py --refresh` 로 다시 받습니다.
 
 ### 7.2 함양울산선 — EX-map 0~144.6 km, 우리 DB 4구간 144.64 km (100.0%)
 
@@ -372,19 +379,19 @@ EX-map의 이정 파일 키는 `밀양울산선`이지만 노선 선택 표시�
 
 - 원래 빠져 있던 **합천호IC~합천IC 15.9 km** 는 2026-12-04 성보 님이 관할을 알려 주어(부산경남본부 합천지사) `supplements.json` 보완으로 넣었습니다(8절). 그 안에 합천호IC(25.8)·합천호TG(26.4)·합천TG(41.1)·합천IC(41.7)·대양2~4터널이 들어 있습니다. 이전에 `x_route_gap`에 남아 있던 한 건은 이제 없습니다.
 - 우리 구간 연장은 **분기(分) 이정** 기준입니다. 그래서 창녕JC(분기점 72.4)와 창녕(분)(70.94) 차이만큼 구간 연장이 1.3~1.5 km 어긋나 보이고, 합계도 EX-map 144.60 대비 0.04 km 깁니다.
-- **울주JC는 함양울산선 IC/JC 목록에 없습니다.** EX-map에서는 `부산포항선` 40.9 km 항목과 CCTV `울주JC1/2`(35.5022,129.253 / 35.5018,129.255)로만 확인되어, 함양울산선 종점 이정(144.6)을 IC로 검증하지 못했습니다.
+- **울주JC — 2026-12-18 갱신에서 해소.** `밀양울산선|ICJC|241`로 재키되고 `sub`가 `밀양울산선 144.4Km / 부산포항선 40.9Km`로 보강되어, 함양울산선 종점 이정 **144.4 km**가 IC로 확인됩니다(중심선 끝 144.6과 0.2 km 차 = 분기 이정). `x_facilities`에 `route='밀양울산선'`, `mp_km=144.4`로 들어갑니다.
 - 신규 구간(0~70.94 km) 시설: **IC/JC 6**(북함양JC 0.0 · 거창JC 9.5 · 신원IC 14.9 · 합천호IC 25.8 · 합천IC 41.7 · 의령IC 56.1), **터널 23**, **TG 4**(신원 14.4 · 합천호 26.4 · 합천 41.1 · 의령 56.5), **휴게소 2**(합천호 함양/울산방향 24.5·25.7).
-- 함양울산선 전체 시설은 IC/JC 10 · 터널 47 · TG 9 · 휴게소 6이며, `v_x_hamyang_ulsan`에서 이정 순으로 볼 수 있습니다.
+- 함양울산선 전체 시설은 IC/JC **12** · 터널 47 · TG 9 · 휴게소 6(졸음쉼터 0) · 긴급구조 2이며, `v_x_hamyang_ulsan`(IC/JC·터널·CCTV)과 `x_facility_routes`(노선별 이정, IC/JC 12는 북함양JC 0.0 → 울주JC 144.4, 밀양JC 99.9 포함)에서 이정 순으로 볼 수 있습니다.
 - EX-map 관리구간은 **밀양지사 창녕(분)~울주(분) 70.94~144.48(73.54 km)** 한 행뿐이고, 우리 밀양지사 구간(73.54 km)과 정확히 일치합니다.
 
 ### 7.3 CCTV·비상연결로
 
-우리 DB에는 원래 CCTV·비상연결로 테이블이 없었습니다. 이번에 EX-map 자료로 `x_cctv`(4,491점)와 `x_facilities`의 `비상연결로`(226점)를 새로 넣었습니다.
+우리 DB에는 원래 CCTV·비상연결로 테이블이 없었습니다. EX-map 자료로 `x_cctv`(2026-12-18 카탈로그 4,855점)와 `x_facilities`의 `비상연결로`(226점)를 넣었습니다.
 
-- **CCTV** — 노선 표기 81종. 3,789점(84.4%)은 노선 중심선에 투영해 이정(`mp_km`)과 거리(`offset_m`)를 붙였습니다. 이정이 없는 702점은 EX-map에 중심선이 없는 노선(익산포항선·상주영천선·천안논산선·용인서울선·제2영동선·안양성남선 등)이거나 중심선에서 1.5 km 넘게 떨어진 좌표입니다.
-- **광주대구선 대조** — EX-map 89점 중 우리 관할 범위(95~176 km) 안에 **62점**. `etc/rwis/data/cctv_master.json`의 62지점과 수가 같고, 이름만 5건 다릅니다(EX-map 고령분기점·옥포분기점·죽산천교 ↔ 우리 고령분기점_광주대구·옥포분기점_광주대구·죽산천교1, EX-map에만 기산리·동고령, 우리에만 두산·둔마2교). 기존 CCTV 목록을 갈아엎을 필요는 없고 차이만 확인하면 됩니다.
-- **비상연결로** — 226점 / 18개 노선. 경부선 68 · 영동선 36 · 서해안선 25 · 중앙선 15 · 남해선(영암순천) 14 · 중부내륙선 12 …. **함양울산선과 광주대구선은 0건**이라, 이번 신규 구간의 비상연결로는 EX-map에도 아직 없습니다.
-- 함양울산선 CCTV 92점(창녕밀양 68 + 밀양울산 24)은 모두 창녕 이남(최소 이정 71.3)이고, **신규 구간(0~70.94 km)에는 CCTV가 0점**입니다.
+- **CCTV** — 노선 표기 81종(그중 실표출 있는 표기 77종). 카탈로그 4,855점 중 `missing_since`가 없는 실표출은 **4,747점**이며, 그중 4,047점(85.3%)에 노선 중심선 투영 이정(`mp_km`)과 거리(`offset_m`)를 붙였습니다. 이정이 없는 700점은 EX-map에 중심선이 없는 노선(익산포항선·상주영천선·천안논산선·용인서울선·제2영동선·안양성남선 등)이거나 중심선에서 1.5 km 넘게 떨어진 좌표입니다.
+- **광주대구선 대조** — 실표출 90점 중 우리 관할 범위(95~176 km) 안에 **63점**(종전 62). 신규 `춘전2육교`(중심선 투영 107.7 km)·`둔마2교`(125.5 km — 우리 `cctv_master.json`에는 있었는데 EX-map에 없던 항목)가 생기고 `금포2교`가 사라졌습니다. `etc/rwis/data/cctv_master.json`의 62지점과는 이름·위치가 계속 거의 일치하므로 기존 CCTV 목록을 갈아엎을 필요는 없습니다.
+- **비상연결로** — 226점 / 18개 노선(변동 없음). 경부선 68 · 영동선 36 · 서해안선 25 · 중앙선 15 · 남해선(영암순천) 14 · 중부내륙선 12 …. **함양울산선과 광주대구선은 0건**이라, 신규 구간의 비상연결로는 EX-map에도 아직 없습니다.
+- 함양울산선 실표출 CCTV **251점**(`함양울산선` 표기 161 + `함양울산선(창녕밀양)` 90). 이 중 **신규 구간(0~70.94 km)에 108점**이 새로 들어왔습니다(종전 0점) — 10 km 구간별 0대 17 · 10대 19 · 20대 13 · 30대 14 · 40대 15 · 50대 21 · 60대 9. 예: 북함양JCT RAMP-C(0.0) · 지곡터널(함양)-2/2(0.4) · 안의1터널(함양)-7/10(3.5) · 안의2터널(울산)-1/17(5.6).
 
 ### 7.4 대응되지 않는 노선
 
@@ -399,8 +406,10 @@ EX-map에만 있고 우리 DB에 관할 행이 없는 노선 18개:
 ### 7.5 확인이 필요한 것 (추정하지 않은 것)
 
 1. ~~**합천호IC~합천IC 15.9 km 관할 지사**~~ — **해결(2026-12-04).** 부산경남본부 합천지사 관할로 확인되어 `supplements.json` 보완으로 반영했습니다(8절).
-2. **울주JC 이정** — 함양울산선 IC/JC 목록에는 없고 `부산포항선` 40.9 km 항목으로만 있어, 함양울산선 종점 이정(144.6)을 IC로 검증하지 못했습니다.
-3. **신규 구간 CCTV·비상연결로** — EX-map에도 0건이라 채울 자료가 없습니다.
+2. ~~**울주JC 이정**~~ — **해결(2026-12-18).** `밀양울산선|ICJC|241`로 재키되어 밀양울산선 **144.4 km**로 확인됐습니다.
+3. ~~**신규 구간 CCTV**~~ — **해결(2026-12-18).** `cctv_catalog.js`에 신규 구간(0~70.94 km) **108점**이 생겼습니다. **비상연결로**는 여전히 함양울산선 0건입니다.
+4. **`missing_since` 108점이 일시 미제공인지 실제 소멸인지** — 서울양양선 42 · 수원광명선 20 · 제2순환선 20 · 평택화성선 10 등(노선이 통째로 0이 되는 패턴). 카탈로그만으로는 단정할 수 없어 행을 보존하고 실표출 집계에서만 뺐습니다. 다음 카탈로그와 비교하면 판정됩니다.
+5. **긴급구조 1,428점의 원천** — 파일에 표기가 없습니다(공공데이터인지 수작업 CSV인지). 각 항목 `rows`에 `구분/주소/전화`는 있습니다.
 
 ### 7.6 쿼리 예
 
@@ -412,14 +421,41 @@ SELECT * FROM v_x_route_gap;
 SELECT name, mp_km, lat, lon FROM v_x_hamyang_ulsan
 WHERE kind = 'IC/JC' ORDER BY mp_km;
 
--- CCTV를 이정과 함께
-SELECT name, mp_km, offset_m FROM x_cctv
+-- CCTV를 이정과 함께 (실표출만; 카탈로그 전체는 x_cctv, 미제공이 궁금하면 missing_since)
+SELECT name, mp_km, offset_m FROM v_x_cctv_active
 WHERE route_norm = '광주대구선' AND mp_km BETWEEN 95 AND 176 ORDER BY mp_km;
+
+-- 노선별로 지금 표출되지 않는 CCTV (missing_since)
+SELECT route_label, n_missing FROM v_x_cctv_route_stats WHERE n_missing > 0 ORDER BY n_missing DESC;
+
+-- 함양울산선·광주대구선에 이정으로 붙은 긴급구조
+SELECT name, route, mp_km, sub FROM x_facilities
+WHERE category = '긴급구조' AND route IN ('광주대구선', '밀양울산선') ORDER BY route, mp_km;
 
 -- 노선 대응·연장 차이
 SELECT display_name, exmap_km, rwis_km, km_diff FROM v_x_route_coverage
 WHERE rwis_road IS NOT NULL AND one_to_one = 1 ORDER BY ABS(km_diff) DESC;
 ```
+
+### 7.7 2026-12-18 EX-map 갱신
+
+자산 버전 `20261204103007486` → **`20261212080443924`**, 수집 `2026-12-18 14:38 KST`. 노선(61)·이정 중심선(52,074점)·관리구간(112행)·관할 연장은 그대로입니다.
+
+| 항목 | 2026-12-04 | 2026-12-18 |
+|---|---:|---:|
+| 시설 `x_facilities` | 2,796 | **4,475** |
+| 휴게소 | 256 | **507** (+251, 전부 졸음쉼터) |
+| 긴급구조 | — | **1,428** (신규) |
+| CCTV `x_cctv` | 4,491 (정적) | **4,855** — 실표출 **4,747** + `missing_since` 108 |
+| 함양울산선 실표출 CCTV | 92 | **251** (신규 구간 0 → **108**) |
+| 광주대구선 실표출 CCTV | 89 | **90** (관할 95~176 km 62 → **63**) |
+
+- **긴급구조 1,428** — 응급의료기관 431 · 구조대 170 · 장비동원업체 157 · 유관기관 138 · 지방경찰청 119 · 종합병원 94 · 전기 62 · 소방본부 59 · 통신 55 · 수도 40 · 군부대 26 · 대한적십자사 24 · 가스 17 · 고속도로순찰대 10 등. 563점만 노선·이정(`sub`에 노선+Km)이 붙고 46개 노선에 걸치며, 865점은 주소만 있어 `route`·`mp_km`가 NULL입니다(gid `EMRESCUE|…`). **광주대구선 25 + 함양울산선 2 = 27점**이 이정으로 붙습니다(예: 담양사랑병원 14.9 · 순창소방서 31.3 · 남원의료원 57.1 · 거창소방서 119구급대 120.4).
+- **졸음쉼터 251** — 기존 `휴게소` 카테고리 안에 방향별 점(`○○ 졸음쉼터`)으로 들어옵니다. 광주대구선 7점(담양 8.8 · 대강 39.6 · 함양 90.3 · 남상 111.8·115.5 · 쌍림 151.1 · 고령 157.8), 함양울산선 0점.
+- **CCTV 소스 교체** — `cctv_api_coords.js`(정적, 12-04 14:03) → **`cctv_catalog.js`**(매시간 :45 갱신, 12-18 13:45 판). 사이트는 두 파일을 같은 전역변수로 연달아 로드해 카탈로그로 덮어쓰고 `app.js`에서 `missing_since` 점을 걸러냅니다. 우리도 같은 기준으로 `x_cctv.missing_since`를 컬럼으로 보존하고 실표출은 `v_x_cctv_active`(`missing_since IS NULL`)로 봅니다. 미제공 108점: 서울양양선 42 · 수원광명선 20 · 제2순환선 20 · 평택화성선 10 · 수도권제2순환선(봉담동탄) 3 · 상주영천선 2 · 그 외 1점씩 11개 노선. `수원광명선`·`제2순환선`·`평택화성선`은 전량이 미제공이라 행을 지우지 않고 보존합니다(API가 다시 주면 `missing_since`만 NULL로 돌아옴).
+- **IC/JC 재키·`sub` 보강** — 45개 gid의 접두 노선이 바뀌고, 복수 노선 표기가 붙은 IC/JC가 16곳 → **101곳**이 됐습니다(예: `거창JC` `광주대구선 110.5Km / 밀양울산선 9.5Km`, `울주JC` `밀양울산선 144.4Km / 부산포항선 40.9Km`). 한 행에 노선을 하나만 두는 `x_facilities.route`(gid 대표 노선)로는 밀양울산선·광주대구선의 교차점이 빠지므로, `sub`의 `노선 이정Km / …`를 노선별로 펼친 **`x_facility_routes`(3,234행, 교차점 100곳)** 를 더해 `v_x_hamyang_ulsan`(IC/JC 12)과 `x_route_gap` 계산에 씁니다. IC/JC 총점·좌표·이름은 637건 그대로입니다.
+- **변동 없음** — 터널 677 · TG 535 · 영업소 465 · 비상연결로 226 · 관리구간 112행 · 노선 61개. `supplements.json`(합천호IC~합천IC 15.9 km)도 그대로 유효해 관할 144.64 km 대 EX-map 144.60 km(`km_diff` +0.04)입니다. `bus_vms_points.js`(버스 VMS)는 이번에 넣지 않았습니다.
+- **검증(2026-12-18 빌드)** — `PRAGMA integrity_check` ok, `x_route_gap` 0행, `x_facilities` 4,475(휴게소 507·긴급구조 1,428), `x_cctv` 4,855(실표출 4,747·미제공 108), `v_x_hamyang_ulsan` 신규 구간 CCTV 108, `울주JC` 밀양울산선 144.4. `build_db.py` 자동 검증도 통과(새 검사: `x_facility_routes` 고아·누락, 실표출+미제공=전체).
 
 ## 8. 보완 데이터 (`supplements.json`, 2026-12-04)
 
@@ -450,4 +486,4 @@ SELECT branch_name, span_name, km, nr_label, origin
 FROM v_branch_spans WHERE road = '함양울산선' ORDER BY branch_id, sort_order;
 ```
 
-2026-12-04 빌드 기준: `branch_spans` 108행(원본 107 + 보완 1), `v_x_route_coverage` 함양울산선 144.64 km / EX-map 144.60 km(`km_diff` +0.04), `x_route_gap` 0행.
+2026-12-18 빌드 기준: `branch_spans` 108행(원본 107 + 보완 1), `v_x_route_coverage` 함양울산선 144.64 km / EX-map 144.60 km(`km_diff` +0.04), `x_route_gap` 0행. `x_facilities` 4,475 · `x_facility_routes` 3,234 · `x_cctv` 4,855(실표출 4,747) · `v_x_hamyang_ulsan` 310행.

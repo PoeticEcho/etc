@@ -3,27 +3,34 @@
 """EX-map(ex-map.duckdns.org) 공개 데이터 레이어.
 
 EX-map 은 이정(0.1 km 간격) 중심선·지사별 관리구간·시설(IC/JC·비상연결로·휴게소·
-터널·TG·영업소)·국가교통정보센터 CCTV 좌표를 정적 JS 파일로 내려준다. 이 모듈은
-그 파일들을 그대로 보관(raw/exmap/)하고, 우리 DB(branch_spans / rwis_sections)와
-나란히 비교할 수 있는 x_* 테이블과 뷰를 만든다.
+터널·TG·영업소·긴급구조)·국가교통정보센터 CCTV 좌표를 정적 JS 파일로 내려준다.
+이 모듈은 그 파일들을 그대로 보관(raw/exmap/)하고, 우리 DB(branch_spans /
+rwis_sections)와 나란히 비교할 수 있는 x_* 테이블과 뷰를 만든다.
 
 수집 파일
     index.html                       에셋 버전(?v=…) 확인용
     data.js                          MILEPOST_DATA — 노선별 이정 중심선
     management_meta.js               MANAGEMENT_META — 지사별 관리구간
     facilities_data.js               시설 지연 로드 목록(카테고리별 청크)
-    facilities_data_lazy_*.js        시설 233개 청크(IC/JC·비상연결로·휴게소·터널·TG·EX)
-    cctv_api_coords.js               MILEPOST_CCTV_API_COORDS — CCTV 4,491점
+    facilities_data_lazy_*.js        시설 284개 청크(IC/JC·비상연결로·휴게소·터널·TG·EX·긴급구조)
+    cctv_catalog.js                  MILEPOST_CCTV_API_COORDS — 매시간 :45 갱신 카탈로그.
+                                     사이트가 cctv_api_coords.js 뒤에 로드해 덮어쓰므로
+                                     실제 표출 목록은 이 파일이다. CCTV 4,855점 중
+                                     108점은 missing_since(ITS API 일시 미제공)로 표시.
 
 만드는 것
     x_routes        EX-map 노선 61개(이정 범위·점 수·시작/끝 좌표)
     x_route_points  이정 중심선 52,074점 (route, mp, lat, lon)
     x_route_alias   EX-map 노선 ↔ 우리 DB branch_spans.road 수동 대응표
     x_management    지사별 관리구간(EX-map H~M 매칭 결과)
-    x_facilities    시설 2,800점(이정·좌표·방향 표기)
-    x_cctv          CCTV 4,491점(노선 표기·이정 투영값·오프셋)
-    뷰              v_x_facility_counts · v_x_route_coverage ·
-                    v_x_hamyang_ulsan · v_x_cctv_route_stats
+    x_facilities    시설 4,475점(이정·좌표·방향 표기). 긴급구조 1,428점·휴게소 507점
+                    (그중 졸음쉼터 251점) 포함
+    x_facility_routes  시설이 걸린 노선별 이정. IC/JC 처럼 sub 에 '노선 이정Km / 노선
+                    이정Km …' 여러 노선이 적힌 교차점을 노선별로 볼 수 있다
+    x_cctv          CCTV 카탈로그 4,855점(노선 표기·이정 투영값·오프셋·missing_since).
+                    실표출은 4,747점(missing_since IS NULL)
+    뷰              v_x_facility_counts · v_x_route_coverage · v_x_cctv_active ·
+                    v_x_hamyang_ulsan · v_x_cctv_route_stats · v_x_route_gap
 """
 
 from __future__ import annotations
@@ -66,8 +73,12 @@ CCTV_ROUTE_CANDIDATES = {
     "대전남부순환선": ["대전남부선"],
 }
 
-# 이번 갱신에서 보관하는 시설 카테고리(암거·본선교량은 구조물 대장이라 제외)
-CATEGORIES = ["IC/JC", "비상연결로", "휴게소", "터널", "TG", "EX"]
+# 보관하는 시설 카테고리(암거·본선교량은 구조물 대장이라 제외).
+# 2026-12-18 EX-map 갱신에서 '긴급구조'(응급의료기관·구조대·장비동원업체 등)가 새로 들어왔다.
+CATEGORIES = ["IC/JC", "비상연결로", "휴게소", "터널", "TG", "EX", "긴급구조"]
+
+# CCTV 카탈로그에서 사이트가 표출하는 점의 기준: missing_since 가 없어야 실표출.
+CCTV_CATALOG_FILE = "cctv_catalog.js"
 
 # EX-map 노선명 → 우리 branch_spans.road / 노선 선택 표시명 / 1:1 여부
 # one_to_one=0 이면 두 데이터의 연장 비교(km_diff)를 하지 않는다.
@@ -168,11 +179,13 @@ CCTV_ROUTE_ALIAS = {
 SCHEMA = """
 DROP VIEW IF EXISTS v_x_route_gap;
 DROP VIEW IF EXISTS v_x_cctv_route_stats;
+DROP VIEW IF EXISTS v_x_cctv_active;
 DROP VIEW IF EXISTS v_x_hamyang_ulsan;
 DROP VIEW IF EXISTS v_x_route_coverage;
 DROP VIEW IF EXISTS v_x_facility_counts;
 DROP TABLE IF EXISTS x_route_gap;
 DROP TABLE IF EXISTS x_cctv;
+DROP TABLE IF EXISTS x_facility_routes;
 DROP TABLE IF EXISTS x_facilities;
 DROP TABLE IF EXISTS x_management;
 DROP TABLE IF EXISTS x_route_alias;
@@ -235,11 +248,11 @@ CREATE TABLE x_route_gap (
     note        TEXT
 );
 
--- 시설 2,800점 ---------------------------------------------------------------
+-- 시설 4,475점 ---------------------------------------------------------------
 CREATE TABLE x_facilities (
-    gid        TEXT PRIMARY KEY,        -- 예: '밀양울산선|ICJC|217'
-    category   TEXT NOT NULL,           -- IC/JC·비상연결로·휴게소·터널·TG·EX
-    route      TEXT,                    -- 노선명(gid 또는 sub 에서 해석, EX 는 NULL)
+    gid        TEXT PRIMARY KEY,        -- 예: '밀양울산선|ICJC|217', 'EMRESCUE|병원명|주소'
+    category   TEXT NOT NULL,           -- IC/JC·비상연결로·휴게소·터널·TG·EX·긴급구조
+    route      TEXT,                    -- 노선명(gid 또는 sub 에서 해석, EX·주소만 있는 긴급구조는 NULL)
     name       TEXT,
     mp_km      REAL,                    -- 이정(km). EX(영업소·주소)는 NULL
     marker     TEXT,                    -- 방향 표기('서울'·'울산'·'기점'·'종점' 등)
@@ -252,18 +265,40 @@ CREATE TABLE x_facilities (
 CREATE INDEX ix_x_facilities_route ON x_facilities(route, category);
 CREATE INDEX ix_x_facilities_mp ON x_facilities(mp_km);
 
--- CCTV 4,491점 ---------------------------------------------------------------
+-- 시설 × 노선 이정 -------------------------------------------------------------
+-- sub 에 적힌 '노선 이정Km / 노선 이정Km …' 를 노선별로 펼친 것. 2026-12-18 갱신에서
+-- IC/JC 101곳에 복수 노선 표기(예: 거창JC '광주대구선 110.5Km / 밀양울산선 9.5Km')가
+-- 붙어, gid 접두 노선 하나만으로는 밀양울산선·광주대구선의 IC/JC 목록과 이정 공백
+-- 계산이 빠지게 된다. 그래서 노선별 (gid, 이정)을 따로 보관한다.
+CREATE TABLE x_facility_routes (
+    gid    TEXT NOT NULL,               -- x_facilities.gid
+    seq    INTEGER NOT NULL,            -- sub 에 적힌 순서(1 = gid 대표 노선)
+    route  TEXT NOT NULL,               -- x_routes.route
+    mp_km  REAL NOT NULL,               -- 그 노선의 이정(km)
+    PRIMARY KEY (gid, seq)
+);
+CREATE INDEX ix_x_facility_routes_route ON x_facility_routes(route, mp_km);
+
+-- CCTV 4,855점 (실표출 4,747 + missing_since 108) ---------------------------
 CREATE TABLE x_cctv (
-    gid         TEXT PRIMARY KEY,       -- 예: 'CCTVAPI|0'
-    route_label TEXT,                   -- 대괄호 안 원본 표기(예: '함양울산선(창녕밀양)')
-    route_norm  TEXT,                   -- x_routes.route 로 정규화(확실한 것만)
-    name        TEXT NOT NULL,
-    lat         REAL NOT NULL,
-    lon         REAL NOT NULL,
-    mp_km       REAL,                   -- 노선 중심선에 투영한 이정(km)
-    offset_m    REAL                    -- 중심선에서 좌표 거리(m)
+    gid          TEXT PRIMARY KEY,      -- 예: 'CCTVAPI|0'
+    route_label  TEXT,                  -- 대괄호 안 원본 표기(예: '함양울산선(창녕밀양)')
+    route_norm   TEXT,                  -- x_routes.route 로 정규화(확실한 것만)
+    name         TEXT NOT NULL,
+    lat          REAL NOT NULL,
+    lon          REAL NOT NULL,
+    mp_km        REAL,                  -- 노선 중심선에 투영한 이정(km)
+    offset_m     REAL,                  -- 중심선에서 좌표 거리(m)
+    missing_since TEXT                  -- NULL=실표출. 값이 있으면 그 시각부터 ITS API 미제공.
+                                        -- 카탈로그가 다시 주면 NULL 로 돌아오므로 행을 지우지 않는다
 );
 CREATE INDEX ix_x_cctv_route ON x_cctv(route_norm);
+
+-- 실표출 CCTV: missing_since 가 없는 점만(사이트 app.js 의 필터와 같은 기준)
+CREATE VIEW v_x_cctv_active AS
+SELECT gid, route_label, route_norm, name, lat, lon, mp_km, offset_m
+FROM x_cctv
+WHERE missing_since IS NULL;
 
 -- 노선별 이정 커버리지 공백 뷰(관할 행이 끊긴 곳)
 CREATE VIEW v_x_route_gap AS
@@ -301,7 +336,9 @@ SELECT r.route                              AS exmap_route,
        END                                  AS km_diff,
        a.one_to_one,
        (SELECT COUNT(*) FROM x_facilities f WHERE f.route = r.route) AS facility_count,
-       (SELECT COUNT(*) FROM x_cctv c WHERE c.route_norm = r.route)  AS cctv_count,
+       (SELECT COUNT(*) FROM v_x_cctv_active c WHERE c.route_norm = r.route) AS cctv_count,
+       (SELECT COUNT(*) FROM x_cctv c WHERE c.route_norm = r.route
+          AND c.missing_since IS NOT NULL) AS cctv_missing_count,
        a.note
 FROM x_routes r
 LEFT JOIN x_route_alias a ON a.exmap_route = r.route
@@ -309,9 +346,10 @@ ORDER BY (a.rwis_road IS NULL), r.route;
 
 -- 함양울산선 단면: IC/JC·터널·CCTV를 이정 순으로
 CREATE VIEW v_x_hamyang_ulsan AS
-SELECT 'IC/JC' AS kind, name, mp_km, lat, lon,
-       CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END AS new_section
-FROM x_facilities WHERE route = '밀양울산선' AND category = 'IC/JC'
+SELECT 'IC/JC' AS kind, f.name, fr.mp_km, f.lat, f.lon,
+       CASE WHEN fr.mp_km < 70.94 THEN 1 ELSE 0 END AS new_section
+FROM x_facility_routes fr JOIN x_facilities f ON f.gid = fr.gid
+WHERE fr.route = '밀양울산선' AND f.category = 'IC/JC'
 UNION ALL
 SELECT '터널', name, mp_km, lat, lon,
        CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END
@@ -319,17 +357,20 @@ FROM x_facilities WHERE route = '밀양울산선' AND category = '터널'
 UNION ALL
 SELECT 'CCTV', name, mp_km, lat, lon,
        CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END
-FROM x_cctv WHERE route_norm = '밀양울산선'
+FROM v_x_cctv_active WHERE route_norm = '밀양울산선'
 ORDER BY new_section, mp_km, kind, name;
 
--- 노선 표기별 CCTV 집계(정규화 실패 표기도 그대로 보임)
+-- 노선 표기별 CCTV 집계(정규화 실패 표기도 그대로 보임).
+-- n = 카탈로그 전체, n_active = 실표출, n_missing = missing_since(일시 미제공)
 CREATE VIEW v_x_cctv_route_stats AS
 SELECT route_label,
        route_norm,
-       COUNT(*)                AS n,
-       SUM(mp_km IS NOT NULL)  AS n_with_mp,
-       MIN(mp_km)              AS mp_min,
-       MAX(mp_km)              AS mp_max
+       COUNT(*)                        AS n,
+       SUM(missing_since IS NULL)      AS n_active,
+       SUM(missing_since IS NOT NULL)  AS n_missing,
+       SUM(mp_km IS NOT NULL AND missing_since IS NULL) AS n_with_mp,
+       MIN(CASE WHEN missing_since IS NULL THEN mp_km END) AS mp_min,
+       MAX(CASE WHEN missing_since IS NULL THEN mp_km END) AS mp_max
 FROM x_cctv
 GROUP BY route_label, route_norm
 ORDER BY n DESC;
@@ -385,7 +426,9 @@ def fetch(raw_dir: str, refresh: bool = False) -> dict:
         "data.js": f"{BASE}data.js{q}",
         "management_meta.js": f"{BASE}management_meta.js{q}",
         "facilities_data.js": f"{BASE}facilities_data.js{q}",
-        "cctv_api_coords.js": f"{BASE}cctv_api_coords.js{q}",
+        # cctv_api_coords.js(정적 스냅숏) 뒤에 로드되어 덮어쓰는 매시간 갱신 카탈로그.
+        # 사이트가 실제로 표출하는 목록이라 ?v= 없이 받는다(index.html 과 같은 URL).
+        CCTV_CATALOG_FILE: f"{BASE}{CCTV_CATALOG_FILE}",
     }
     file_meta = []
     for name, url in files.items():
@@ -447,14 +490,15 @@ def fetch(raw_dir: str, refresh: bool = False) -> dict:
                          "const MILEPOST_DATA = ")
     mgmt = _extract_json(open(os.path.join(src, "management_meta.js"), encoding="utf-8-sig").read(),
                          "const MANAGEMENT_META = ")
-    cctv = _extract_json(open(os.path.join(src, "cctv_api_coords.js"), encoding="utf-8-sig").read(),
+    cctv = _extract_json(open(os.path.join(src, CCTV_CATALOG_FILE), encoding="utf-8-sig").read(),
                          "window.MILEPOST_CCTV_API_COORDS = ")
+    cctv_missing = sum(1 for x in cctv if x.get("missing_since"))
 
     manifest = {
         "base": BASE,
         "asset_version": version,
         "fetched_at": datetime.now(KST).isoformat(timespec="seconds"),
-        "source": {"data.js": file_meta[0]["url"], "cctv_api_coords.js": file_meta[3]["url"]},
+        "source": {"data.js": file_meta[0]["url"], CCTV_CATALOG_FILE: file_meta[3]["url"]},
         "generated": {
             "milepost_data": data.get("generated_at"),
             "milepost_source": data.get("source"),
@@ -467,6 +511,8 @@ def fetch(raw_dir: str, refresh: bool = False) -> dict:
             "facility_duplicates_removed": {c: dup[c] for c in CATEGORIES},
             "facility_chunks": len(chunk_files),
             "cctv": len(cctv),
+            "cctv_active": len(cctv) - cctv_missing,
+            "cctv_missing": cctv_missing,
         },
         "files": file_meta,
         "failed_chunks": http_bad,
@@ -493,6 +539,27 @@ def _mp_of(sub: str):
     return v if 0 <= v <= 450 else None
 
 
+_KM_PAIR_RE = re.compile(r"^(.*?)\s*(\d+(?:\.\d+)?)\s*Km$")
+
+
+def _parse_route_mentions(sub: str, known_routes) -> list[tuple[str, float]]:
+    """sub 에 적힌 '노선 이정Km / 노선 이정Km …' 목록. 아는 노선만, 적힌 순서대로."""
+    out = []
+    rest = _AREA_RE.sub("", sub or "")
+    for part in rest.split("/"):
+        m = _KM_PAIR_RE.match(part.strip())
+        if not m:
+            continue
+        name = m.group(1).strip()
+        try:
+            mp = float(m.group(2))
+        except ValueError:
+            continue
+        if name in known_routes and 0 <= mp <= 450:
+            out.append((name, mp))
+    return out
+
+
 def _parse_facility(item, known_routes):
     sub = item.get("sub") or ""
     gid = item.get("gid") or ""
@@ -515,14 +582,19 @@ def _parse_facility(item, known_routes):
     if route and route in rest:
         idx = rest.index(route)
         before = rest[:idx].strip()
-        after = _KM_RE.sub("", rest[idx + len(route):]).strip()
+        if "/" in before:  # 앞 노선 표기(예: 양주IC 의 gid 노선이 모르는 노선일 때)
+            before = before.rsplit("/", 1)[1].strip()
+        # '광주대구선 110.5Km / 밀양울산선 9.5Km' 처럼 여러 노선이 '/ '로 이어진 sub 는
+        # 이 노선의 부분만 취한다(뒤 노선 이름이 marker 에 섞이지 않게).
+        tail = rest[idx + len(route):].split("/", 1)[0]
+        after = _KM_RE.sub("", tail).strip()
         marker = before or after or None
     else:
-        after = _KM_RE.sub("", rest).strip()
+        after = _KM_RE.sub("", rest.split("/", 1)[0]).strip()
         marker = after or None
     mp = None
     if route and route in rest:
-        tail = rest[rest.index(route) + len(route):]
+        tail = rest[rest.index(route) + len(route):].split("/", 1)[0]
         m2 = _KM_RE.search(tail)
         if m2:
             try:
@@ -560,7 +632,7 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
                          "const MILEPOST_DATA = ")
     mgmt = _extract_json(open(os.path.join(src, "management_meta.js"), encoding="utf-8-sig").read(),
                          "const MANAGEMENT_META = ")
-    cctv = _extract_json(open(os.path.join(src, "cctv_api_coords.js"), encoding="utf-8-sig").read(),
+    cctv = _extract_json(open(os.path.join(src, CCTV_CATALOG_FILE), encoding="utf-8-sig").read(),
                          "window.MILEPOST_CCTV_API_COORDS = ")
     facs = json.load(open(os.path.join(exdir, "facilities.json"), encoding="utf-8"))
 
@@ -629,6 +701,7 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
 
     # --- 시설
     fac_rows = []
+    fr_rows = []
     for cat in CATEGORIES:
         for item in facs.get(cat, []):
             route, mp, marker, area = _parse_facility(item, known)
@@ -637,10 +710,19 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
                  mp, marker, area, float(item["y"]), float(item["x"]),
                  item.get("sub"), json.dumps(item.get("rows") or [], ensure_ascii=False))
             )
+            mentions = _parse_route_mentions(item.get("sub"), known)
+            if not mentions and route and mp is not None:
+                mentions = [(route, mp)]
+            for seq, (rn, rmp) in enumerate(mentions, 1):
+                fr_rows.append((item["gid"], seq, rn, rmp))
     cur.executemany(
         "INSERT INTO x_facilities(gid, category, route, name, mp_km, marker, area,"
         " lat, lon, sub, extra_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         fac_rows,
+    )
+    cur.executemany(
+        "INSERT INTO x_facility_routes(gid, seq, route, mp_km) VALUES (?,?,?,?)",
+        fr_rows,
     )
 
     # --- CCTV (+ 노선 중심선 투영 이정)
@@ -665,17 +747,20 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
             cand_mp, cand_off = _project(route_pts[cand], lat, lon)
             if best is None or cand_off < best[1]:
                 best = (cand, cand_off, cand_mp)
+        is_missing = bool(item.get("missing_since"))
         if best:
             off = best[1]
             if best[1] <= 1500:  # 중심선에서 1.5 km 넘게 떨어지면 이 노선 좌표가 아니다
                 norm, mp = best[0], best[2]
-                n_mp += 1
+                if not is_missing:
+                    n_mp += 1
             elif len(cands) == 1:
                 norm = cands[0]
-        cctv_rows.append((item["gid"], label, norm, name, lat, lon, mp, off))
+        cctv_rows.append((item["gid"], label, norm, name, lat, lon, mp, off,
+                          item.get("missing_since") or None))
     cur.executemany(
-        "INSERT INTO x_cctv(gid, route_label, route_norm, name, lat, lon, mp_km, offset_m)"
-        " VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO x_cctv(gid, route_label, route_norm, name, lat, lon, mp_km, offset_m,"
+        " missing_since) VALUES (?,?,?,?,?,?,?,?,?)",
         cctv_rows,
     )
 
@@ -688,18 +773,28 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
     )
 
     # --- meta
+    n_missing = sum(1 for r in cctv_rows if r[8])
+    n_active = len(cctv_rows) - n_missing
     stats = {
         "x_routes": len(route_rows),
         "x_route_points": len(point_rows),
         "x_route_alias": len(alias_rows),
         "x_management": len(mgmt_rows),
         "x_facilities": len(fac_rows),
-        "x_cctv": len(cctv_rows),
-        "x_cctv_with_mp": n_mp,
-        "x_cctv_unmatched_route": len(cctv_rows) - n_mp,
+        "x_facilities_with_mp": sum(1 for r in fac_rows if r[4] is not None),
+        "x_facility_routes": len(fr_rows),
+        "x_multiroute_facilities": sum(1 for g in {r[0] for r in fr_rows if r[1] > 1}),
         "x_ic_jc": sum(1 for r in fac_rows if r[1] == "IC/JC"),
         "x_emergency_links": sum(1 for r in fac_rows if r[1] == "비상연결로"),
-        "x_facilities_with_mp": sum(1 for r in fac_rows if r[4] is not None),
+        "x_rest_areas": sum(1 for r in fac_rows if r[1] == "휴게소"),
+        "x_sleep_shelters": sum(1 for r in fac_rows
+                                if r[1] == "휴게소" and "졸음쉼터" in (r[3] or "")),
+        "x_emergency_rescue": sum(1 for r in fac_rows if r[1] == "긴급구조"),
+        "x_cctv": len(cctv_rows),
+        "x_cctv_active": n_active,
+        "x_cctv_missing": n_missing,
+        "x_cctv_with_mp": n_mp,
+        "x_cctv_unmatched_route": n_active - n_mp,
         "x_route_no_rwis_road": sum(1 for r in alias_rows if r[1] is None),
         "x_route_gaps": len(gap_rows),
     }
@@ -722,7 +817,7 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
         _write_csv("exmap_routes.csv",
                    ["exmap_route", "display_name", "rwis_road", "mp_min", "mp_max",
                     "exmap_km", "rwis_span_count", "rwis_km", "km_diff", "one_to_one",
-                    "facility_count", "cctv_count", "note"],
+                    "facility_count", "cctv_count", "cctv_missing_count", "note"],
                    "SELECT * FROM v_x_route_coverage", out)
         _write_csv("exmap_facilities.csv",
                    ["gid", "category", "route", "name", "mp_km", "marker", "area",
@@ -730,8 +825,9 @@ def build(db_path: str, raw_dir: str, do_csv: bool = True, refresh: bool = False
                    "SELECT gid, category, route, name, mp_km, marker, area, lat, lon, sub"
                    " FROM x_facilities ORDER BY category, route, mp_km", out)
         _write_csv("exmap_cctv.csv",
-                   ["gid", "route_label", "route_norm", "name", "mp_km", "offset_m", "lat", "lon"],
-                   "SELECT gid, route_label, route_norm, name, mp_km, offset_m, lat, lon"
+                   ["gid", "route_label", "route_norm", "name", "mp_km", "offset_m", "lat", "lon",
+                    "missing_since"],
+                   "SELECT gid, route_label, route_norm, name, mp_km, offset_m, lat, lon, missing_since"
                    " FROM x_cctv ORDER BY route_norm, mp_km", out)
 
     conn.commit()
@@ -753,8 +849,11 @@ def _build_gaps(cur) -> list[tuple]:
         " FROM v_x_route_coverage cov JOIN branch_spans s ON s.road = cov.rwis_road"
         " WHERE cov.one_to_one = 1 ORDER BY cov.exmap_route, s.sort_order"
     ).fetchall()
+    # IC/JC 이정은 노선별 표기(x_facility_routes)에서 읽는다. 교차점은 두 노선 이상에
+    # 걸려 있어 x_facilities.route(gid 대표 노선) 하나만 쓰면 다른 노선의 이정이 빠진다.
     km = {(r[0], r[1]): r[2] for r in cur.execute(
-        "SELECT route, name, mp_km FROM x_facilities WHERE category = 'IC/JC'"
+        "SELECT fr.route, f.name, fr.mp_km FROM x_facility_routes fr"
+        " JOIN x_facilities f ON f.gid = fr.gid WHERE f.category = 'IC/JC'"
     )}
     branch_name = {r[0]: r[1] for r in cur.execute("SELECT id, name FROM branches")}
 
@@ -811,7 +910,10 @@ def validate(db_path: str) -> list[str]:
         "x_route_points": "SELECT COUNT(*) FROM x_route_points",
         "x_management": "SELECT COUNT(*) FROM x_management",
         "x_facilities": "SELECT COUNT(*) FROM x_facilities",
+        "x_facility_routes": "SELECT COUNT(*) FROM x_facility_routes",
         "x_cctv": "SELECT COUNT(*) FROM x_cctv",
+        "x_cctv_active": "SELECT COUNT(*) FROM v_x_cctv_active",
+        "x_cctv_missing": "SELECT COUNT(*) FROM x_cctv WHERE missing_since IS NOT NULL",
         "x_route_gaps": "SELECT COUNT(*) FROM x_route_gap",
     }
     for key, sql in checks.items():
@@ -859,6 +961,28 @@ def validate(db_path: str) -> list[str]:
     far = q("SELECT COUNT(*) FROM x_cctv WHERE mp_km IS NOT NULL AND offset_m > 1500")[0][0]
     if far:
         problems.append(f"CCTV 투영 거리 1.5km 초과 {far}점")
+
+    # 시설 노선별 이정: 이정이 있는 시설은 x_facility_routes 에 최소 한 행, 고아 없음
+    n = q("SELECT COUNT(*) FROM x_facilities f WHERE f.mp_km IS NOT NULL"
+          " AND f.route IS NOT NULL AND NOT EXISTS"
+          " (SELECT 1 FROM x_facility_routes fr WHERE fr.gid = f.gid)")[0][0]
+    if n:
+        problems.append(f"x_facility_routes 없는 이정 시설 {n}건")
+    n = q("SELECT COUNT(*) FROM x_facility_routes fr LEFT JOIN x_facilities f"
+          " ON f.gid = fr.gid WHERE f.gid IS NULL")[0][0]
+    if n:
+        problems.append(f"x_facility_routes 고아 행 {n}건")
+    n = q("SELECT COUNT(*) FROM x_facility_routes fr LEFT JOIN x_routes r"
+          " ON r.route = fr.route WHERE r.route IS NULL")[0][0]
+    if n:
+        problems.append(f"x_facility_routes 모르는 노선 {n}건")
+
+    # x_cctv: 실표출 + missing_since = 전체
+    total, active, missing = q(
+        "SELECT (SELECT COUNT(*) FROM x_cctv), (SELECT COUNT(*) FROM v_x_cctv_active),"
+        " (SELECT COUNT(*) FROM x_cctv WHERE missing_since IS NOT NULL)")[0]
+    if total != active + missing:
+        problems.append(f"x_cctv 실표출/미제공 합 불일치: {total} != {active}+{missing}")
 
     # 함양울산선: EX-map 144.6 km ↔ 우리 관할 144.64 km (합천호IC~합천IC 보완 후)
     row = q("SELECT exmap_km, rwis_km, COALESCE(km_diff, 0) FROM v_x_route_coverage"

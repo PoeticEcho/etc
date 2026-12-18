@@ -1,6 +1,6 @@
--- rwis_branches.db schema  (built 2026-12-04T13:00:33+09:00)
+-- rwis_branches.db schema  (built 2026-12-18T14:41:16+09:00)
 -- source: https://nonsan-ice-alert.vercel.app/data/branches.json
--- ex-map: https://ex-map.duckdns.org/ (asset 20261204103007486)
+-- ex-map: https://ex-map.duckdns.org/ (asset 20261212080443924)
 
 -- table branch_spans
 CREATE TABLE branch_spans (
@@ -70,21 +70,23 @@ CREATE TABLE section_links (
 
 -- table x_cctv
 CREATE TABLE x_cctv (
-    gid         TEXT PRIMARY KEY,       -- 예: 'CCTVAPI|0'
-    route_label TEXT,                   -- 대괄호 안 원본 표기(예: '함양울산선(창녕밀양)')
-    route_norm  TEXT,                   -- x_routes.route 로 정규화(확실한 것만)
-    name        TEXT NOT NULL,
-    lat         REAL NOT NULL,
-    lon         REAL NOT NULL,
-    mp_km       REAL,                   -- 노선 중심선에 투영한 이정(km)
-    offset_m    REAL                    -- 중심선에서 좌표 거리(m)
+    gid          TEXT PRIMARY KEY,      -- 예: 'CCTVAPI|0'
+    route_label  TEXT,                  -- 대괄호 안 원본 표기(예: '함양울산선(창녕밀양)')
+    route_norm   TEXT,                  -- x_routes.route 로 정규화(확실한 것만)
+    name         TEXT NOT NULL,
+    lat          REAL NOT NULL,
+    lon          REAL NOT NULL,
+    mp_km        REAL,                  -- 노선 중심선에 투영한 이정(km)
+    offset_m     REAL,                  -- 중심선에서 좌표 거리(m)
+    missing_since TEXT                  -- NULL=실표출. 값이 있으면 그 시각부터 ITS API 미제공.
+                                        -- 카탈로그가 다시 주면 NULL 로 돌아오므로 행을 지우지 않는다
 );
 
 -- table x_facilities
 CREATE TABLE x_facilities (
-    gid        TEXT PRIMARY KEY,        -- 예: '밀양울산선|ICJC|217'
-    category   TEXT NOT NULL,           -- IC/JC·비상연결로·휴게소·터널·TG·EX
-    route      TEXT,                    -- 노선명(gid 또는 sub 에서 해석, EX 는 NULL)
+    gid        TEXT PRIMARY KEY,        -- 예: '밀양울산선|ICJC|217', 'EMRESCUE|병원명|주소'
+    category   TEXT NOT NULL,           -- IC/JC·비상연결로·휴게소·터널·TG·EX·긴급구조
+    route      TEXT,                    -- 노선명(gid 또는 sub 에서 해석, EX·주소만 있는 긴급구조는 NULL)
     name       TEXT,
     mp_km      REAL,                    -- 이정(km). EX(영업소·주소)는 NULL
     marker     TEXT,                    -- 방향 표기('서울'·'울산'·'기점'·'종점' 등)
@@ -93,6 +95,15 @@ CREATE TABLE x_facilities (
     lon        REAL NOT NULL,
     sub        TEXT,                    -- 원본 sub 문구
     extra_json TEXT                     -- 원본 rows(주소·전화·편의시설 등)
+);
+
+-- table x_facility_routes
+CREATE TABLE x_facility_routes (
+    gid    TEXT NOT NULL,               -- x_facilities.gid
+    seq    INTEGER NOT NULL,            -- sub 에 적힌 순서(1 = gid 대표 노선)
+    route  TEXT NOT NULL,               -- x_routes.route
+    mp_km  REAL NOT NULL,               -- 그 노선의 이정(km)
+    PRIMARY KEY (gid, seq)
 );
 
 -- table x_management
@@ -180,6 +191,9 @@ CREATE INDEX ix_x_facilities_mp ON x_facilities(mp_km);
 
 -- index ix_x_facilities_route
 CREATE INDEX ix_x_facilities_route ON x_facilities(route, category);
+
+-- index ix_x_facility_routes_route
+CREATE INDEX ix_x_facility_routes_route ON x_facility_routes(route, mp_km);
 
 -- index ix_x_management_branch
 CREATE INDEX ix_x_management_branch ON x_management(branch);
@@ -300,14 +314,22 @@ JOIN branches b ON b.id = seg.branch_id
 GROUP BY seg.seg_id, seg.road, seg.branch_id
 ORDER BY b.sort_order, seg.road, seg.seg_id;
 
+-- view v_x_cctv_active
+CREATE VIEW v_x_cctv_active AS
+SELECT gid, route_label, route_norm, name, lat, lon, mp_km, offset_m
+FROM x_cctv
+WHERE missing_since IS NULL;
+
 -- view v_x_cctv_route_stats
 CREATE VIEW v_x_cctv_route_stats AS
 SELECT route_label,
        route_norm,
-       COUNT(*)                AS n,
-       SUM(mp_km IS NOT NULL)  AS n_with_mp,
-       MIN(mp_km)              AS mp_min,
-       MAX(mp_km)              AS mp_max
+       COUNT(*)                        AS n,
+       SUM(missing_since IS NULL)      AS n_active,
+       SUM(missing_since IS NOT NULL)  AS n_missing,
+       SUM(mp_km IS NOT NULL AND missing_since IS NULL) AS n_with_mp,
+       MIN(CASE WHEN missing_since IS NULL THEN mp_km END) AS mp_min,
+       MAX(CASE WHEN missing_since IS NULL THEN mp_km END) AS mp_max
 FROM x_cctv
 GROUP BY route_label, route_norm
 ORDER BY n DESC;
@@ -325,9 +347,10 @@ ORDER BY n DESC;
 
 -- view v_x_hamyang_ulsan
 CREATE VIEW v_x_hamyang_ulsan AS
-SELECT 'IC/JC' AS kind, name, mp_km, lat, lon,
-       CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END AS new_section
-FROM x_facilities WHERE route = '밀양울산선' AND category = 'IC/JC'
+SELECT 'IC/JC' AS kind, f.name, fr.mp_km, f.lat, f.lon,
+       CASE WHEN fr.mp_km < 70.94 THEN 1 ELSE 0 END AS new_section
+FROM x_facility_routes fr JOIN x_facilities f ON f.gid = fr.gid
+WHERE fr.route = '밀양울산선' AND f.category = 'IC/JC'
 UNION ALL
 SELECT '터널', name, mp_km, lat, lon,
        CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END
@@ -335,7 +358,7 @@ FROM x_facilities WHERE route = '밀양울산선' AND category = '터널'
 UNION ALL
 SELECT 'CCTV', name, mp_km, lat, lon,
        CASE WHEN mp_km IS NOT NULL AND mp_km < 70.94 THEN 1 ELSE 0 END
-FROM x_cctv WHERE route_norm = '밀양울산선'
+FROM v_x_cctv_active WHERE route_norm = '밀양울산선'
 ORDER BY new_section, mp_km, kind, name;
 
 -- view v_x_route_coverage
@@ -356,7 +379,9 @@ SELECT r.route                              AS exmap_route,
        END                                  AS km_diff,
        a.one_to_one,
        (SELECT COUNT(*) FROM x_facilities f WHERE f.route = r.route) AS facility_count,
-       (SELECT COUNT(*) FROM x_cctv c WHERE c.route_norm = r.route)  AS cctv_count,
+       (SELECT COUNT(*) FROM v_x_cctv_active c WHERE c.route_norm = r.route) AS cctv_count,
+       (SELECT COUNT(*) FROM x_cctv c WHERE c.route_norm = r.route
+          AND c.missing_since IS NOT NULL) AS cctv_missing_count,
        a.note
 FROM x_routes r
 LEFT JOIN x_route_alias a ON a.exmap_route = r.route
