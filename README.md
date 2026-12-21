@@ -40,6 +40,16 @@
 
 ---
 
+## 📊 데이터 DB (Data DB)
+
+앱과 별개로 공개 데이터를 정리해 저장한 데이터 세트입니다.
+
+| 데이터셋 | 파일 | 주요 내용 & 특징 | 바로가기 |
+| :--- | :---: | :--- | :---: |
+| **sanscan-mountains** | `sanscan_mountains.db` | • 산스캔(SanScan) 대한민국 산악 조망 **323곳** (2026-12-21 수집)<br>• SQLite·CSV·JSON · 조망사진 **2,344장** 링크 · 고도 35~1,929m · 좌표 전수 검증 | [열기](sanscan-mountains/README.md) |
+
+---
+
 ## 📂 디렉토리 구조 (Repository Layout)
 
 ```text
