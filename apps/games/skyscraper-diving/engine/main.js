@@ -1,0 +1,533 @@
+/* ============================================================================
+   스카이스크래퍼 다이빙 v3.0 — main.js
+   Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
+   ============================================================================ */
+import { TAU, clamp, lerp, damp, smoothstep, P } from './constants.js';
+import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
+import { buildTextures, markerTex } from './textures.js';
+import {
+  patchStd, buildMaterials, buildLandmarkMats, buildLights, buildSky, buildClouds, buildCity, buildWater,
+  makeEnvCanvas, getEnvTex, setEnvZone, buildLandmarks, updateLandmarks, landmarkInfo, buildWorld,
+  buildEffects, updateAtmosphere3, landmarkMesh, box, clearGroup
+} from './world.js';
+import { buildDiver, poseDiver, updateDiver3, setDiverMood, FACE } from './diver.js';
+import {
+  initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
+  updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
+} from './vfx.js';
+import { game, SPLASH, resetGame, startDive, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText } from './physics.js';
+import {
+  initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
+  gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
+  gfxSetDirect, gfxSimFps, gfxAdaptStep, gfxAdaptFeed, gfxAll, gfxRecommended, gfxRecompute, GFX, GFX_KEYS, GFX_META,
+  GFX_STEPS, GFX_ADAPT, GFX_UI, POST, gfxToast
+} from './gfx.js';
+import { AudioEngine } from './audio.js';
+
+// ------------------------------------------------------------------ DOM 참조
+const wrapper = document.getElementById('canvasWrapper');
+const canvas = document.getElementById('gameCanvas');
+Object.assign(UI, {
+  sidebar: document.getElementById('sidebar'),
+  hud: document.getElementById('hud'),
+  actionArea: document.getElementById('action-btn-area'),
+  scorePanel: document.getElementById('scorePanel'),
+  btnJump: document.getElementById('btn-jump'),
+  btnReplay: document.getElementById('btn-replay'),
+  btnRestartOverlay: document.getElementById('btn-restart-overlay'),
+  btnCam: document.getElementById('btn-cam-toggle'),
+  btnSlow: document.getElementById('btn-slow-toggle'),
+  btnSound: document.getElementById('btn-sound'),
+  soundIc: document.getElementById('sound-ic'),
+  soundText: document.getElementById('sound-text'),
+  fallback: document.getElementById('webglFallback'),
+  fallbackWhy: document.getElementById('fallbackWhy'),
+  cloudOverlay: document.getElementById('cloudOverlay'),
+
+  lblHeight: document.getElementById('lbl-height'),
+  lblJump: document.getElementById('lbl-jump'),
+  inpHeight: document.getElementById('inp-height'),
+  inpJump: document.getElementById('inp-jump'),
+
+  lblRun: document.getElementById('lbl-run'),
+  inpRun: document.getElementById('inp-run'),
+  lblRotSkill: document.getElementById('lbl-rotSkill'),
+  inpRotSkill: document.getElementById('inp-rotSkill'),
+  inpSpinDir: document.getElementsByName('spinDir'),
+
+  hudAlt: document.getElementById('hud-alt'),
+  hudRot: document.getElementById('hud-rot'),
+  hudSpd: document.getElementById('hud-spd'),
+  depthGauge: document.getElementById('depth-gauge'),
+  depthContainer: document.getElementById('depth-gauge-container'),
+
+  scoreText: document.getElementById('scoreText'),
+  scoreComment: document.getElementById('scoreComment'),
+  scoreReact: document.getElementById('scoreReact'),
+  resBadge: document.getElementById('resBadge'),
+  resAngle: document.getElementById('res-angle'),
+  resDepth: document.getElementById('res-depth'),
+  slowBadge: document.getElementById('slowBadge')
+});
+S.gameRef = game;
+
+// ------------------------------------------------------------------ 3D 실패 폴백
+function fail3D(reason) {
+  W3D.ok = false; W3D.reason = reason || '';
+  if (UI.fallback) { UI.fallback.classList.remove('hidden'); if (UI.fallbackWhy) UI.fallbackWhy.textContent = reason || ''; }
+}
+
+// ------------------------------------------------------------------ 사운드 버튼 UI
+function syncSoundUI(muted) {
+  if (!UI.btnSound) return;
+  const m = !!muted;
+  if (UI.soundIc) UI.soundIc.textContent = m ? '🔇' : '🔊';
+  if (UI.soundText) UI.soundText.textContent = m ? '소리 꺼짐' : '소리 켜짐';
+  UI.btnSound.classList.toggle('off', m);
+  UI.btnSound.setAttribute('aria-pressed', m ? 'false' : 'true');
+  UI.btnSound.setAttribute('aria-label', m ? '효과음 켜기' : '효과음 끄기');
+}
+function initSoundButton() {
+  AudioEngine.onMuteChange = syncSoundUI;
+  AudioEngine.init();
+  syncSoundUI(AudioEngine.muted);
+  if (UI.btnSound) {
+    UI.btnSound.addEventListener('pointerdown', (e) => e.stopPropagation());
+    UI.btnSound.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      AudioEngine.unlock();
+      AudioEngine.toggle();
+      try { UI.btnSound.blur(); } catch (err) {}
+    });
+  }
+  // 첫 사용자 제스처에 AudioContext unlock
+  const unlockOnce = () => {
+    try { AudioEngine.unlock(); } catch (e) {}
+  };
+  window.addEventListener('pointerdown', unlockOnce, { passive: true });
+  window.addEventListener('touchstart', unlockOnce, { passive: true });
+  window.addEventListener('keydown', unlockOnce);
+}
+
+// ------------------------------------------------------------------ 3D 부트
+function boot3D() {
+  S.time = 0; S.animT = 0;
+  if (!window.THREE) { fail3D('Three.js 라이브러리를 불러오지 못했어요 (네트워크 확인).'); return; }
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) { fail3D('이 브라우저에서는 WebGL을 사용할 수 없어요.'); return; }
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    Q.rendererStr = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    Q.software = /swiftshader|llvmpipe|software|softpipe/i.test(Q.rendererStr);
+    const lose = gl.getExtension('WEBGL_lose_context'); if (lose) { try { lose.loseContext(); } catch (e) {} }
+  } catch (e) { fail3D('WebGL 확인 중 오류: ' + (e && e.message)); return; }
+  Q.mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  Q.tier = (Q.software || Q.mobile) ? 'medium' : 'high';
+  Q.shadowSize = Q.tier === 'high' ? 2048 : 1024;
+  Q.dprCap = Q.software ? 1 : (Q.tier === 'high' ? 2 : 1.75);
+
+  try {
+    RT.renderer = new THREE.WebGLRenderer({ canvas, antialias: !Q.software, alpha: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+  } catch (e) { fail3D('WebGL 렌더러를 만들지 못했어요: ' + (e && e.message)); return; }
+  const renderer = RT.renderer;
+  if (!renderer || !renderer.getContext()) { fail3D('WebGL 컨텍스트를 만들지 못했어요.'); return; }
+
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); W3D.lost = true; }, false);
+  canvas.addEventListener('webglcontextrestored', () => { W3D.lost = false; W3D.restored = (W3D.restored || 0) + 1; POST.hasPrev = false; }, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.92;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  RT.SUN_DIR = new THREE.Vector3(-0.36, 0.82, 0.45).normalize();
+  RT.V3.a = new THREE.Vector3(); RT.V3.b = new THREE.Vector3();
+  initReflectVecs();
+  RT._dbSize = new THREE.Vector2();
+  POST.gradeTop = new THREE.Color(0xfff0d0); POST.gradeBot = new THREE.Color(0x6fb0ff);
+
+  RT.scene = new THREE.Scene();
+  RT.scene.background = new THREE.Color(0x0a1a3a);
+  S.fog = new THREE.FogExp2(0xbfe0ff, 0.0008);
+  RT.scene.fog = S.fog;
+
+  RT.camera = new THREE.PerspectiveCamera(54, 1, 0.15, 4200);
+  RT.camera.position.set(-4, 12, 14);
+  RT.scene.add(RT.camera);
+
+  C.topLo = new THREE.Color(0x1756bd); C.topHi = new THREE.Color(0x04081c);
+  C.midLo = new THREE.Color(0x3b84dd); C.midHi = new THREE.Color(0x0c2564);
+  C.botLo = new THREE.Color(0xa9d1f1); C.botHi = new THREE.Color(0x5f9cec);
+  C.gndLo = new THREE.Color(0x1f3f66); C.gndHi = new THREE.Color(0x152f58);
+  C.fogLo = new THREE.Color(0xaed3f6); C.fogHi = new THREE.Color(0x84aee6);
+  C.underLo = new THREE.Color(0x0d6aa6); C.underHi = new THREE.Color(0x052247);
+  C.gradeTopA = new THREE.Color(0xfff0d0); C.gradeBotA = new THREE.Color(0x6fb0ff);
+  C.gradeTopU = new THREE.Color(0x7fdcff); C.gradeBotU = new THREE.Color(0x02152c);
+
+  RT.towerGroup = new THREE.Group();
+  RT.scene.add(RT.towerGroup);
+
+  buildTextures();
+  buildMaterials();
+  buildLandmarkMats();
+  buildLights();
+  buildSky();
+  buildClouds();
+  buildCity();
+  buildWater();
+  initReflection();
+  buildDiver();
+  buildParticles();
+  buildTrail();
+  buildEffects();
+  buildAirCut();
+  initSplash3();
+  buildLandmarks();
+  initPost();
+
+  W3D.ok = true;
+  gfxInitUI();
+  gfxLoad();
+  resize3D();
+  buildWorld(parseInt(UI.inpHeight.value, 10), true);
+  gfxApply();
+  gfxResetAdapt();
+  CAM.init = false;
+  POST.hasPrev = false;
+}
+
+function resize3D() {
+  if (!W3D.ok) return;
+  const renderer = RT.renderer, camera = RT.camera;
+  const w = wrapper.clientWidth || 1, h = wrapper.clientHeight || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, Q.dprCap);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  POST.needResize = true;
+}
+function resize() { resize3D(); }
+
+// ------------------------------------------------------------------ 훅 연결
+HOOKS.setDiverMood = setDiverMood;
+HOOKS.clearSplash3 = clearSplash3;
+HOOKS.onReset = (full) => {
+  resetAirCut();
+  AudioEngine.stopWind();
+  if (full) AudioEngine.underwater(false);
+};
+HOOKS.onReset3D = (H) => {
+  buildWorld(H, false);
+  CAM.shake = 0;
+  CAM.init = false;
+  if (S.waterUni) { S.waterUni.uSplashT.value = -100; }
+  updateDiver3(0.016);
+};
+HOOKS.onStartDive3D = () => { CAM.shake = 0; };
+HOOKS.onEntry3D = (splashSize, isRip) => {
+  const W = S.waterUni;
+  const wx = pxToWX(game.diver.x);
+  W.uSplashPos.value.set(wx, 0, 0);
+  W.uSplashT.value = S.animT || 0;
+  W.uSplashPos.value.y = 0;
+  CAM.shake = 0.22 + splashSize * 0.0022;
+  SPLASH.x = wx; SPLASH.z = 0; SPLASH.entered = true;
+  spawnSplash3(wx, 0, splashSize, isRip);
+};
+HOOKS.onSurface = () => {
+  CAM.init = false; CAM.shake = 0;
+  if (W3D.ok) {
+    const wx = pxToWX(game.diver.x);
+    if (S.waterUni) { S.waterUni.uSplashPos.value.set(wx, 0, 0); S.waterUni.uSplashT.value = S.animT || 0; }
+  }
+};
+HOOKS.audioDiveStart = () => { AudioEngine.unlock(); AudioEngine.startWind(); };
+HOOKS.audioWhoosh = (k, kind) => { AudioEngine.whoosh(k, kind); };
+HOOKS.audioSplash = (opts) => { AudioEngine.splash(opts); };
+HOOKS.audioUnderwater = (on) => { AudioEngine.underwater(on); };
+HOOKS.audioBubbles = (d) => { AudioEngine.bubbles(d); };
+HOOKS.audioSurface = () => { AudioEngine.surface(); };
+HOOKS.audioResult = (mood, isRip, belly) => { AudioEngine.result(mood, isRip, belly); };
+
+// ------------------------------------------------------------------ 카메라 (v2.1/2.2 유지 + v3 구름 통과 터뷸런스)
+const _camPos = { x: 0, y: 0, z: 14 }, _camLook = { x: 0, y: 0, z: 0 };
+function updateCamera3(rawDt) {
+  const camera = RT.camera;
+  const st = game.state;
+  const dwx = pxToWX(game.diver.x);
+  const dwy = diverVisY();
+  const H = game.totalHeightMeters;
+  const spd = Math.abs(game.diver.vy);
+  const spK = clamp((spd - 12) / 85, 0, 1);
+  let px, py, pz, tx, ty, tz, fovT = 54, rx = 7, ry = 7, rz = 7, rl = 10;
+  const aspK = camera.aspect < 1.15 ? clamp((1.15 - camera.aspect) * 38, 0, 26) : 0;   // 세로 화면(모바일)은 좌우 시야 확보
+  if (st === 'ready') {
+    const rootY = H + 0.945;
+    px = dwx - 4.0; py = rootY + 1.6; pz = 10.5;
+    tx = dwx + 1.0; ty = rootY + 1.6 + 0.915; tz = 0;
+    fovT = 54 + aspK;
+  } else if (st === 'diving') {
+    px = dwx - 5.9 - spK * 1.5; py = dwy + 1.75 + spK * 0.6; pz = 10.4 + spK * 2.2;
+    tx = dwx + 0.9; ty = dwy - 0.2 - spK * 0.45; tz = 0;
+    fovT = 54 + aspK + spK * 28;
+    rx = 30; ry = 60; rz = 30; rl = 50;
+  } else {
+    if (game.surfacing) {
+      const fovD = 54 + aspK;
+      const V = 1.78;                                    // 화면 수직이 보여줄 월드 높이(m)
+      const dist = V / (2 * Math.tan(fovD * Math.PI / 360));
+      const dxn = -0.40, dyn = 0.14, dzn = 0.906;
+      const lookY = -0.30 + 0.555;
+      px = dwx + dxn * dist; py = lookY + dyn * dist; pz = dzn * dist;
+      tx = dwx + 0.02; ty = lookY; tz = 0;
+      fovT = fovD; rx = 16; ry = 16; rz = 16; rl = 18;
+    } else {
+      px = dwx - 4.0; py = dwy + 1.05; pz = 7.6;
+      tx = dwx + 0.2; ty = dwy + 0.1; tz = 0;
+      fovT = 54 + aspK; rx = 7; ry = 8; rz = 7; rl = 12;
+    }
+  }
+  if (!CAM.init) {
+    CAM.x = px; CAM.y = py; CAM.z = pz; CAM.lx = tx; CAM.ly = ty; CAM.lz = tz; CAM.fov = fovT; CAM.init = true;
+  }
+
+  if (game.cameraMode === 'fixed' && CAM.freeze) {
+    const F = CAM.freeze;
+    _camPos.x = F.x; _camPos.y = F.y; _camPos.z = F.z;
+    _camLook.x = F.lx; _camLook.y = F.ly; _camLook.z = F.lz;
+  } else {
+    CAM.x = damp(CAM.x, px, rx, rawDt);
+    CAM.y = damp(CAM.y, py, ry, rawDt);
+    CAM.z = damp(CAM.z, pz, rz, rawDt);
+    CAM.lx = damp(CAM.lx, tx, rl, rawDt);
+    CAM.ly = damp(CAM.ly, ty, rl, rawDt);
+    CAM.lz = damp(CAM.lz, tz, rl, rawDt);
+    _camPos.x = CAM.x; _camPos.y = CAM.y; _camPos.z = CAM.z;
+    _camLook.x = CAM.lx; _camLook.y = CAM.ly; _camLook.z = CAM.lz;
+  }
+
+  // 입수 슬로우 스플래시 시네마틱 — 수면 바로 위 로우앵글·사선 근접
+  const ck = SPLASH.camK;
+  if (ck > 0.001) {
+    const sx = SPLASH.x;
+    _camPos.x = lerp(_camPos.x, sx - 3.3, ck); _camPos.y = lerp(_camPos.y, 0.56, ck); _camPos.z = lerp(_camPos.z, 5.0, ck);
+    _camLook.x = lerp(_camLook.x, sx + 0.22, ck); _camLook.y = lerp(_camLook.y, 1.5, ck); _camLook.z = lerp(_camLook.z, 0.0, ck);
+  }
+  CAM.fov = damp(CAM.fov, lerp(fovT, 52, ck), 3.5, rawDt);
+
+  let sxh = 0, syh = 0;
+  if (CAM.shake > 0) {
+    const s = CAM.shake;
+    sxh = (Math.random() - 0.5) * s * 1.6; syh = (Math.random() - 0.5) * s * 1.6;
+    CAM.shake = Math.max(0, CAM.shake - rawDt * (0.9 + CAM.shake * 1.5));
+  } else if (st === 'diving' && spK > 0.45) {
+    const s = (spK - 0.45) * 0.05;
+    sxh = (Math.random() - 0.5) * s; syh = (Math.random() - 0.5) * s;
+  }
+  // v3.0 구름 통과 + 고속 낙하 터뷸런스
+  if (st === 'diving') {
+    const tk = (AIR.turb || 0);
+    if (tk > 0.012) {
+      const s = tk * 0.085;
+      sxh += (Math.random() - 0.5) * s; syh += (Math.random() - 0.5) * s;
+    }
+  }
+  camera.position.set(_camPos.x + sxh, _camPos.y + syh, _camPos.z);
+  camera.lookAt(_camLook.x, _camLook.y, _camLook.z);
+  if (Math.abs(CAM.fov - RT.lastFov) > 0.02) {
+    camera.fov = CAM.fov; camera.updateProjectionMatrix(); RT.lastFov = CAM.fov;
+  }
+}
+
+// ------------------------------------------------------------------ 렌더
+let FROZEN = false;
+function render3D(rawDt) {
+  const dt = FROZEN ? 0 : rawDt;
+  S.time += dt;
+  const tsc = clamp(game.timeScale, 0.02, 1);
+  S.animT = (S.animT || 0) + dt * tsc;   // 슬로우모션이 물·스플래시 애니메이션에도 적용
+  gfxAdaptFeed(dt);
+  gfxFrame(dt);
+  updateDiver3(dt);
+  updateCamera3(dt);
+  updateAtmosphere3(dt);
+  updateAirCut(dt);
+  updateSplash3(dt * tsc);
+  updateParticles3();
+  updateTrail3();
+  updateLandmarks();
+  renderMain();
+}
+
+// ------------------------------------------------------------------ 입력
+function isUI(target) { return !!(target && target.closest && target.closest('button, #sidebar, #gfxPanel, #scorePanel, a, input, label')); }
+function handleInputStart(e) {
+  if (isUI(e.target)) return;
+  game.input.isTouching = true;
+  game.input.isDragging = true;
+  game.input.lastX = e.touches ? e.touches[0].clientX : e.clientX;
+  game.input.lastY = e.touches ? e.touches[0].clientY : e.clientY;
+}
+function handleInputEnd() {
+  game.input.isTouching = false;
+  game.input.isDragging = false;
+}
+function handleInputMove(e) {
+  if (!game.input.isDragging) return;
+  const cx = e.touches ? e.touches[0].clientX : e.clientX;
+  const cy = e.touches ? e.touches[0].clientY : e.clientY;
+  const dx = cx - game.input.lastX, dy = cy - game.input.lastY;
+
+  if (game.state !== 'diving' && game.cameraMode === 'fixed' && CAM.freeze) {
+    const s = 0.035;
+    CAM.freeze.x -= dx * s; CAM.freeze.y += dy * s;
+    CAM.freeze.lx -= dx * s; CAM.freeze.ly += dy * s;
+  }
+  game.input.lastX = cx;
+  game.input.lastY = cy;
+}
+
+function bindInputs() {
+  wrapper.addEventListener('mousedown', handleInputStart);
+  wrapper.addEventListener('touchstart', handleInputStart, { passive: false });
+  window.addEventListener('mouseup', handleInputEnd);
+  window.addEventListener('touchend', handleInputEnd);
+  window.addEventListener('mousemove', handleInputMove);
+  window.addEventListener('touchmove', handleInputMove, { passive: false });
+
+  UI.inpHeight.addEventListener('input', () => { if (game.state === 'ready') resetGame(false); });
+  UI.inpJump.addEventListener('input', updateLabels);
+  UI.inpRun.addEventListener('input', updateLabels);
+  UI.inpRotSkill.addEventListener('input', updateLabels);
+
+  UI.btnJump.addEventListener('click', startDive);
+  UI.btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); startDive(); });
+  UI.btnReplay.addEventListener('click', () => resetGame(true));
+  UI.btnRestartOverlay.addEventListener('click', () => resetGame(true));
+
+  UI.btnSlow.addEventListener('click', () => {
+    game.slowMotion = !game.slowMotion;
+    UI.btnSlow.innerHTML = game.slowMotion ? "🐢 ON" : "🐢 OFF";
+    UI.btnSlow.classList.toggle('on', game.slowMotion);
+  });
+
+  UI.btnCam.addEventListener('click', () => {
+    game.cameraMode = game.cameraMode === 'auto' ? 'fixed' : 'auto';
+    document.getElementById('cam-text').innerText = game.cameraMode === 'auto' ? "자동" : "고정";
+    if (game.cameraMode === 'fixed' && W3D.ok) {
+      CAM.freeze = { x: RT.camera.position.x, y: RT.camera.position.y, z: RT.camera.position.z, lx: CAM.lx, ly: CAM.ly, lz: CAM.lz };
+    } else CAM.freeze = null;
+  });
+
+  window.addEventListener('resize', resize);
+  if (typeof ResizeObserver !== 'undefined') {
+    try { new ResizeObserver(() => { resize(); }).observe(wrapper); } catch (e) {}
+  }
+}
+
+// ------------------------------------------------------------------ 메인 루프
+let lastNow = 0, PAUSE_RENDER = false, HOLD_RENDER = false;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const rawDt = Math.min(0.1, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
+  lastNow = now;
+  if (HOLD_RENDER) { if (W3D.ok) render3D(0); return; }   // v3.0 검증용: 시뮬레이션 정지 상태를 rAF로 계속 표시
+  if (!PAUSE_RENDER) updateSlowSplash(rawDt);   // 자동 입수 슬로우모션
+  if (!PAUSE_RENDER) update(rawDt);             // 물리 (프레임당 timeScale)
+  // 사운드: 낙하 바람 실시간 (속도 연동)
+  try {
+    const spd = Math.abs(game.diver.vy);
+    AudioEngine.updateWind(clamp((spd - 6) / 100, 0, 1), rawDt, game.state === 'diving');
+  } catch (e) {}
+  if (W3D.ok && !PAUSE_RENDER) render3D(rawDt);
+}
+
+// ------------------------------------------------------------------ 초기화
+function init() {
+  updateLabels();
+  boot3D();
+  initSoundButton();
+  bindInputs();
+  resetGame(false);
+  lastNow = performance.now();
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ 검증용 핸들
+window.__sky = {
+  version: 'v3.0',
+  get game() { return game; }, P,
+  GFX,
+  gfx: {
+    keys: GFX_KEYS, meta: GFX_META, steps: GFX_STEPS, state: GFX, adapt: GFX_ADAPT,
+    all: gfxAll, recommended: gfxRecommended, recompute: gfxRecompute, apply: gfxApply,
+    toggle: gfxUserToggle, quick: gfxQuick, auto: gfxToggleAuto, set: gfxSetDirect,
+    open: gfxOpenPanel, close: gfxClosePanel, togglePanel: gfxTogglePanel,
+    sim: gfxSimFps, resetAdapt: gfxResetAdapt, step: gfxAdaptStep, info: gfxInfo
+  },
+  info: gfxInfo,
+  state: () => game.state,
+  entry: () => game.entry,
+  mood: (m, belly) => { setDiverMood(m || 'focus', !!belly); return FACE.mood; },
+  surf: () => ({ surfacing: game.surfacing, surfK: +game.surfK.toFixed(2), finishT: +game.finishT.toFixed(2), y: +game.diver.y.toFixed(1), water: game.waterLevel, angle: +game.diver.angle.toFixed(2), yaw: +(game.diver.yaw || 0).toFixed(2), gog: +(S.diver && S.diver.parts.cur.gog != null ? S.diver.parts.cur.gog : 0).toFixed(2), slap: !!(S.diver && S.diver.parts.slapFront && S.diver.parts.slapFront.visible) }),
+  faceCanvas: () => (FACE.cv ? FACE.cv.toDataURL('image/png') : null),
+  step: (n) => { for (let i = 0; i < (n | 0); i++) { if (SPLASH.active) updateSlowSplash(0.0167); update(); } },
+  // v3.0 검증용: 렌더 없이 물리+카메라+대기+VFX 를 한 프레임씩 진행 (카메라 지연 없이 시점 정찰)
+  advance: (n, rawDt) => {
+    const dt = rawDt || 0.01667;
+    for (let i = 0; i < (n | 0); i++) {
+      updateSlowSplash(dt); update(dt); gfxAdaptFeed(dt); gfxFrame(dt);
+      updateDiver3(dt); updateCamera3(dt); updateAtmosphere3(dt); updateAirCut(dt);
+      updateSplash3(dt * clamp(game.timeScale, 0.02, 1)); updateParticles3(); updateTrail3(); updateLandmarks();
+    }
+  },
+  dive: () => startDive(),
+  reset: (full) => resetGame(full !== false),
+  setHeight: (m) => { UI.inpHeight.value = String(m); if (game.state === 'ready') resetGame(false); },
+  tuck: (on) => { game.input.isTouching = !!on; },
+  cam: () => (W3D.ok ? { x: +RT.camera.position.x.toFixed(2), y: +RT.camera.position.y.toFixed(2), z: +RT.camera.position.z.toFixed(2), fov: +RT.camera.fov.toFixed(1) } : null),
+  water: () => (W3D.ok ? { splashT: S.waterUni.uSplashT.value, reflK: S.waterUni.uReflK.value, camUnder: S.waterUni.uCamUnder.value, time: +S.time.toFixed(2) } : null),
+  renderNow: () => { if (W3D.ok) render3D(0.016); },
+  renderOnly: () => { if (W3D.ok) renderMain(); },
+  atmoOnly: (dt) => { if (W3D.ok) updateAtmosphere3(dt || 0.016); },
+  freeze: (b) => { FROZEN = !!b; },
+  splash: () => ({
+    active: SPLASH.active, t: +SPLASH.t.toFixed(2), rate: SPLASH.rate, camK: +SPLASH.camK.toFixed(2), entered: SPLASH.entered,
+    timeScale: +game.timeScale.toFixed(3), slowest: +SPLASH.slowest.toFixed(3), x: +SPLASH.x.toFixed(2), power: +SPLASH.power.toFixed(2),
+    particles: S.splList ? S.splList.length : 0, crownVisible: !!(S.splFX && S.splFX.crown.visible),
+    rings: S.splFX ? S.splFX.rings.filter(r => r.visible).length : 0,
+    badge: !!(UI.slowBadge && UI.slowBadge.classList.contains('show'))
+  }),
+  get splashSlowActive() { return SPLASH.active; },
+  landmarks: landmarkInfo,
+  freeCam: (p, l) => { game.cameraMode = 'fixed'; CAM.freeze = { x: p[0], y: p[1], z: p[2], lx: l[0], ly: l[1], lz: l[2] }; },
+  autoCam: () => { game.cameraMode = 'auto'; CAM.freeze = null; CAM.init = false; },
+  rot: () => ({ pose: +game.diver.poseFactor.toFixed(3), angMom: +game.diver.angularMom.toFixed(3), angVel: +game.diver.angularVel.toFixed(4), angle: +game.diver.angle.toFixed(3), holdT: +(game.diver.holdT || 0).toFixed(1), taps: game.diver.taps || 0, tapPulse: +(game.diver.tapPulse || 0).toFixed(1), timeScale: +game.timeScale.toFixed(3) }),
+  pauseRender: (b) => { PAUSE_RENDER = !!b; },
+  hold: (b) => { HOLD_RENDER = !!b; },
+  audio: {
+    init: () => { AudioEngine.init(); const ok = AudioEngine.ensure(); AudioEngine.unlock(); syncSoundUI(AudioEngine.muted); return ok; },
+    unlock: () => AudioEngine.unlock(),
+    toggle: () => { const m = AudioEngine.toggle(); syncSoundUI(m); return m; },
+    mute: (m) => { const r = AudioEngine.setMuted(m); syncSoundUI(r); return r; },
+    isMuted: () => AudioEngine.isMuted(),
+    startWind: () => AudioEngine.startWind(),
+    stopWind: () => AudioEngine.stopWind(),
+    wind: (k) => { AudioEngine.startWind(); AudioEngine.updateWind(k, 0.016, true); },
+    whoosh: (s, kind) => AudioEngine.whoosh(s == null ? 0.7 : s, kind || 'tap'),
+    splash: (opts) => AudioEngine.splash(opts),
+    bubbles: (d) => AudioEngine.bubbles(d == null ? 1.5 : d),
+    underwater: (on) => AudioEngine.underwater(!!on),
+    surface: () => AudioEngine.surface(),
+    result: (mood, isRip, belly) => AudioEngine.result(mood || 'happy', !!isRip, !!belly),
+    info: () => AudioEngine.info(),
+    stats: () => AudioEngine.stats()
+  },
+  aircut: airState,
+  dbg: { S, get scene() { return RT.scene; }, get camera() { return RT.camera; }, get renderer() { return RT.renderer; }, get THREE() { return window.THREE; }, get RT() { return RT; }, AirClip: AIR, get POST() { return POST; } }
+};
+
+init();
+try { if (window.__skyBootTimer) clearTimeout(window.__skyBootTimer); } catch (e) {}

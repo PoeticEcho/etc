@@ -1,0 +1,1309 @@
+/* ============================================================================
+   스카이스크래퍼 다이빙 v3.0 — world.js
+   사실적 하늘 돔·태양·다층 구름·도시 지면(도로/공원/강)·수영장·5종 랜드마크·재질·조명
+   ============================================================================ */
+import { TAU, clamp, lerp, smoothstep, rng, makeCanvas, LMS, CLOUD_LAYERS, POOL } from './constants.js';
+import { S, FX, SHARED, W3D, Q, C, RT, CAM } from './state.js';
+import { texFromCanvas, grainCanvas, heightToNormal, makeFacadeSet, labelTex, roundRectPath } from './textures.js';
+import { GFX, POST } from './gfx.js';
+import { loftGeo } from './loft.js';
+
+// ------------------------------------------------------------------ 재질(표준 PBR + 림/노이즈/거칠기/AO 셰이더 패치)
+export function patchStd(mat, cfg) {
+  cfg = cfg || {};
+  const e = {
+    uRimColor: { value: new THREE.Color(cfg.rimColor != null ? cfg.rimColor : 0xffffff) },
+    uRimStrength: { value: cfg.rim != null ? cfg.rim : 0.25 },
+    uRimPower: { value: cfg.rimPower != null ? cfg.rimPower : 2.6 },
+    uNoiseAmp: { value: cfg.noiseAmp != null ? cfg.noiseAmp : 0.16 },
+    uNoiseScale: { value: cfg.noiseScale != null ? cfg.noiseScale : 0.4 },
+    uAOMode: { value: cfg.aoMode || 0 },
+    uFlatR: { value: cfg.flatR != null ? cfg.flatR : 0.86 },
+    uHaze: { value: 0 },
+    flatR: cfg.flatR != null ? cfg.flatR : 0.86,
+    mat: mat
+  };
+  mat.userData.fx = e;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = e.uRimColor; shader.uniforms.uRimStrength = e.uRimStrength; shader.uniforms.uRimPower = e.uRimPower;
+    shader.uniforms.uNoiseAmp = e.uNoiseAmp; shader.uniforms.uNoiseScale = e.uNoiseScale; shader.uniforms.uFlatR = e.uFlatR; shader.uniforms.uAOMode = e.uAOMode;
+    shader.uniforms.uHaze = e.uHaze; shader.uniforms.uSkyBot = SHARED.uSkyBot; shader.uniforms.uSkyMid = SHARED.uSkyMid; shader.uniforms.uSkyTop = SHARED.uSkyTop;
+    shader.uniforms.uV8NoiseK = SHARED.uNoiseK; shader.uniforms.uV8RoughK = SHARED.uRoughK;
+    shader.uniforms.uV8AO = SHARED.uAO; shader.uniforms.uV8RimK = SHARED.uRimK; shader.uniforms.uV8NoiseTex = SHARED.uNoiseTex;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 v8W; varying vec3 v8L;');
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nv8L = position;');
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n      { vec4 v8wp = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n        v8wp = instanceMatrix * v8wp;\n#endif\n        v8W = (modelMatrix * v8wp).xyz; }');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
+      '#include <common>\nvarying vec3 v8W; varying vec3 v8L;\nuniform vec3 uRimColor; uniform float uRimStrength; uniform float uRimPower;\nuniform float uNoiseAmp; uniform float uNoiseScale; uniform float uAOMode; uniform float uFlatR;\nuniform float uV8NoiseK; uniform float uV8RoughK; uniform float uV8AO; uniform float uV8RimK; uniform sampler2D uV8NoiseTex;\nuniform float uHaze; uniform vec3 uSkyBot; uniform vec3 uSkyMid; uniform vec3 uSkyTop;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(uFlatR, roughnessFactor, uV8RoughK);
+      {
+        vec3 v8nt = texture2D(uV8NoiseTex, (v8W.xz + vec2(v8W.y * 0.37, v8W.y * 0.61)) * uNoiseScale).rgb;
+        float v8n = v8nt.r * 0.52 + v8nt.g * 0.24 + v8nt.b * 0.24;
+        diffuseColor.rgb *= 1.0 + (v8n - 0.5) * (uNoiseAmp * uV8NoiseK);
+        roughnessFactor = clamp(roughnessFactor + (v8nt.b - 0.5) * 0.18 * uV8NoiseK, 0.045, 1.0);
+        float v8ao = 0.0;
+        if (uAOMode > 0.5) v8ao = exp(-max(v8W.y, 0.0) * 0.32) * 0.55;
+        diffuseColor.rgb *= 1.0 - v8ao * uV8AO;
+      }`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      {
+        vec3 v8nn = normalize(normal);
+        vec3 v8vv = normalize(vViewPosition);
+        float v8fres = pow(1.0 - clamp(dot(v8nn, v8vv), 0.0, 1.0), uRimPower);
+        reflectedLight.directDiffuse += uRimColor * (v8fres * uRimStrength * uV8RimK);
+      }`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <tonemapping_fragment>', 'if (uHaze > 0.001) { vec3 v8hd = normalize(v8W - cameraPosition); float v8hy = max(v8hd.y, 0.0); vec3 v8hc = mix(uSkyBot, uSkyMid, smoothstep(0.0, 0.28, v8hy)); v8hc = mix(v8hc, uSkyTop, smoothstep(0.2, 0.82, v8hy)); gl_FragColor.rgb = mix(gl_FragColor.rgb, v8hc, clamp(uHaze, 0.0, 1.0)); }\n#include <tonemapping_fragment>');
+  };
+  mat.customProgramCacheKey = () => 'skystd';
+  FX.rough.push(e);
+  return e;
+}
+export function regNormal(m, k) { m.userData.nk = k; FX.normal.push(m); return m; }
+export function regEnv(m, base) { m.userData.envBase = base; FX.env.push(m); return m; }
+
+// ------------------------------------------------------------------ 재질 빌드
+export function buildMaterials() {
+  const T = S.tex; const M = {};
+  // 콘크리트(다이빙 타워·상판)
+  M.concrete = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.concreteAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.75, 0.75), roughnessMap: T.concreteRough, roughness: 1.0, metalness: 0.02, envMapIntensity: 0.35 });
+  patchStd(M.concrete, { rim: 0.2, rimPower: 2.6, noiseAmp: 0.84, noiseScale: 0.55, aoMode: 1, flatR: 0.93 }); regNormal(M.concrete, 0.75); regEnv(M.concrete, 0.35);
+  // 유리 커튼월(스카이스크래퍼)
+  M.glass = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.glassAlbedo, emissiveMap: T.glassEmissive, emissive: 0xffffff, emissiveIntensity: 1.25, roughnessMap: T.glassRough, roughness: 1.0, metalness: 0.55, normalMap: T.glassNormal, normalScale: new THREE.Vector2(0.7, 0.7), envMapIntensity: 1.15 });
+  patchStd(M.glass, { rim: 0.25, rimPower: 2.6, noiseAmp: 0.2, noiseScale: 0.12, aoMode: 1, flatR: 0.82 }); regNormal(M.glass, 0.7); regEnv(M.glass, 1.15);
+  // 철골(에펠형 격자탑)
+  M.metal = new THREE.MeshStandardMaterial({ color: 0x6f5b47, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: T.metalRough, roughness: 1.0, metalness: 0.72, envMapIntensity: 0.9 });
+  patchStd(M.metal, { rim: 0.34, rimPower: 2.4, noiseAmp: 0.52, noiseScale: 0.3, aoMode: 1, flatR: 0.85 }); regNormal(M.metal, 0.5); regEnv(M.metal, 0.9);
+  // 강철(난간·첨탑·프레임)
+  M.steel = new THREE.MeshStandardMaterial({ color: 0xb4c4d8, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.34, metalness: 0.72, envMapIntensity: 1.0 });
+  patchStd(M.steel, { rim: 0.36, rimPower: 2.3, noiseAmp: 0.24, noiseScale: 0.5, aoMode: 0, flatR: 0.72 }); regNormal(M.steel, 0.35); regEnv(M.steel, 1.0);
+  // 다이빙 보드(유리섬유)
+  M.board = new THREE.MeshStandardMaterial({ color: 0x2f7df6, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.9 });
+  patchStd(M.board, { rim: 0.4, rimPower: 2.2, noiseAmp: 0.28, noiseScale: 0.8, aoMode: 0, flatR: 0.78 }); regNormal(M.board, 0.25); regEnv(M.board, 0.9);
+  // 광장 데크 (v3: 밝은 석재 수변 데크)
+  M.deck = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.deckAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.86, metalness: 0.04, envMapIntensity: 0.10 });
+  patchStd(M.deck, { rim: 0.0, noiseAmp: 0.5, noiseScale: 0.06, aoMode: 0, flatR: 0.9 }); regNormal(M.deck, 0.4); regEnv(M.deck, 0.10);
+  // v3 도심 지면 (도로망·차선·공원·강)
+  M.groundCity = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.cityGround, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.94, metalness: 0.02, envMapIntensity: 0.07 });
+  patchStd(M.groundCity, { rim: 0.0, noiseAmp: 0.22, noiseScale: 0.015, aoMode: 0, flatR: 0.94 }); regNormal(M.groundCity, 0.25); regEnv(M.groundCity, 0.07);
+  // 수영장 벽 타일
+  M.tile = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.tileAlbedo, normalMap: T.glassNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.32, metalness: 0.05, envMapIntensity: 0.55, side: THREE.DoubleSide });
+  patchStd(M.tile, { rim: 0.18, rimPower: 2.6, noiseAmp: 0.4, noiseScale: 0.3, aoMode: 0, flatR: 0.8 }); regNormal(M.tile, 0.4); regEnv(M.tile, 0.55);
+  // v3 수영장 바닥 (타일 + 레인 라인)
+  M.poolFloor = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.poolFloor, normalMap: T.glassNormal, normalScale: new THREE.Vector2(0.3, 0.3), roughness: 0.36, metalness: 0.04, envMapIntensity: 0.5, side: THREE.DoubleSide });
+  patchStd(M.poolFloor, { rim: 0.0, noiseAmp: 0.3, noiseScale: 0.25, aoMode: 0, flatR: 0.6 }); regNormal(M.poolFloor, 0.3); regEnv(M.poolFloor, 0.5);
+  // 수영장 코핑(테두리 석재) + 레인 로프
+  M.coping = new THREE.MeshStandardMaterial({ color: 0xbdb7a8, roughness: 0.62, metalness: 0.02, envMapIntensity: 0.3 });
+  patchStd(M.coping, { rim: 0.1, noiseAmp: 0.18, noiseScale: 0.4, flatR: 0.75 }); regEnv(M.coping, 0.3);
+  M.rope = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.02, envMapIntensity: 0.5 });
+  patchStd(M.rope, { rim: 0.2, noiseAmp: 0.1, noiseScale: 1.5, flatR: 0.55 }); regEnv(M.rope, 0.5);
+  // 도심 원경 빌딩
+  M.city = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.cityAlbedo, emissiveMap: T.cityEmissive, emissive: 0xffffff, emissiveIntensity: 0.3, roughness: 0.82, metalness: 0.1, envMapIntensity: 0.2 });
+  patchStd(M.city, { rim: 0.24, noiseAmp: 0.4, noiseScale: 0.1, aoMode: 0, flatR: 0.86 }); regEnv(M.city, 0.25);
+  // 도심 빌딩 파사드 재질 (유리 커튼월 / 콘크리트 / 주거 / 마감 철골 / 항공장애등)
+  M.cityGlass = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.facadeGlass.albedo, emissiveMap: T.facadeGlass.emissive, emissive: 0xffffff, emissiveIntensity: 0.36, roughnessMap: T.facadeGlass.rough, roughness: 1.0, metalness: 0.55, normalMap: T.facadeGlass.normal, normalScale: new THREE.Vector2(0.9, 0.9), envMapIntensity: 1.35 });
+  patchStd(M.cityGlass, { rim: 0.22, rimPower: 2.6, rimColor: 0xcfe8ff, noiseAmp: 0.16, noiseScale: 0.07, aoMode: 1, flatR: 0.14 }); regNormal(M.cityGlass, 0.9); regEnv(M.cityGlass, 1.35);
+  M.cityConc = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.facadeConc.albedo, emissiveMap: T.facadeConc.emissive, emissive: 0xffffff, emissiveIntensity: 0.34, roughnessMap: T.facadeConc.rough, roughness: 1.0, metalness: 0.06, normalMap: T.facadeConc.normal, normalScale: new THREE.Vector2(0.9, 0.9), envMapIntensity: 0.30 });
+  patchStd(M.cityConc, { rim: 0.16, rimPower: 2.6, rimColor: 0xdfeaff, noiseAmp: 0.30, noiseScale: 0.05, aoMode: 1, flatR: 0.84 }); regNormal(M.cityConc, 0.9); regEnv(M.cityConc, 0.30);
+  M.cityRes = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.facadeRes.albedo, emissiveMap: T.facadeRes.emissive, emissive: 0xffffff, emissiveIntensity: 0.32, roughnessMap: T.facadeRes.rough, roughness: 1.0, metalness: 0.05, normalMap: T.facadeRes.normal, normalScale: new THREE.Vector2(0.85, 0.85), envMapIntensity: 0.26 });
+  patchStd(M.cityRes, { rim: 0.15, rimPower: 2.6, rimColor: 0xffe9d0, noiseAmp: 0.34, noiseScale: 0.05, aoMode: 1, flatR: 0.80 }); regNormal(M.cityRes, 0.85); regEnv(M.cityRes, 0.26);
+  M.cityTrim = new THREE.MeshStandardMaterial({ color: 0x4c5b70, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.5, metalness: 0.55, envMapIntensity: 0.75 });
+  patchStd(M.cityTrim, { rim: 0.3, rimPower: 2.4, noiseAmp: 0.2, noiseScale: 0.15, aoMode: 1, flatR: 0.5 }); regNormal(M.cityTrim, 0.4); regEnv(M.cityTrim, 0.75);
+  M.beacon = new THREE.MeshBasicMaterial({ color: 0xff3b2d, toneMapped: true }); M.beacon.userData._own = true;
+  M.lamp = new THREE.MeshBasicMaterial({ color: 0xffd48a, toneMapped: true }); M.lamp.userData._own = true;
+  M.lmGlassBand = new THREE.MeshStandardMaterial({ color: 0xa9dcff, transparent: true, opacity: 0.55, roughness: 0.08, metalness: 0.45, envMapIntensity: 1.5 });
+  regEnv(M.lmGlassBand, 1.5);
+  S.cityBeaconMat = M.beacon;
+  // 다이버: 매끄러운 피부(MeshPhysicalMaterial sheen) · 투톤 수영복 · 수모 · 투명 틴트 고글
+  M.skin = new THREE.MeshPhysicalMaterial({ color: 0xf2b28f, roughness: 0.50, metalness: 0.0, sheen: 0.62, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffd8c2), clearcoat: 0.06, clearcoatRoughness: 0.6, normalMap: T.skinNormal, normalScale: new THREE.Vector2(0.06, 0.06), envMapIntensity: 0.42 });
+  patchStd(M.skin, { rim: 0.46, rimPower: 2.2, rimColor: 0xd8f0ff, noiseAmp: 0.07, noiseScale: 0.9, aoMode: 0, flatR: 0.52 }); regNormal(M.skin, 0.06); regEnv(M.skin, 0.42);
+  const suitCv = makeCanvas(256, 256, (g, w, h) => {
+    const grd = g.createLinearGradient(0, 0, w, 0);
+    grd.addColorStop(0, '#0c2e78'); grd.addColorStop(0.5, '#1552c8'); grd.addColorStop(1, '#0c2e78');
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    for (const u of [0.25, 0.75]) {
+      const x = u * w;
+      g.fillStyle = '#38bdf8'; g.fillRect(x - 14, 0, 28, h);
+      g.fillStyle = '#f8fafc'; g.fillRect(x - 20, 0, 4, h); g.fillRect(x + 16, 0, 4, h);
+      g.fillStyle = '#facc15'; g.fillRect(x - 3, 0, 6, h);
+    }
+    const rnd = rng(5150);
+    for (let i = 0; i < 1400; i++) { const v = rnd() < 0.5 ? 255 : 0; g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',' + (0.03 + rnd() * 0.05).toFixed(3) + ')'; g.fillRect(rnd() * w, rnd() * h, 1.5, 1.5); }
+  });
+  M.suitTex = texFromCanvas(suitCv, { srgb: true });
+  M.suit = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: M.suitTex, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.46, metalness: 0.08, sheen: 0.5, sheenRoughness: 0.4, sheenColor: new THREE.Color(0x9ad4ff), clearcoat: 0.22, clearcoatRoughness: 0.35, envMapIntensity: 0.65 });
+  patchStd(M.suit, { rim: 0.5, rimPower: 2.0, rimColor: 0xbfe6ff, noiseAmp: 0.24, noiseScale: 2.4, aoMode: 0, flatR: 0.62 }); regNormal(M.suit, 0.45); regEnv(M.suit, 0.65);
+  M.cap = new THREE.MeshStandardMaterial({ color: 0x1f9cf0, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.22, 0.22), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.8 });
+  patchStd(M.cap, { rim: 0.62, rimPower: 2.0, rimColor: 0xd6f2ff, noiseAmp: 0.16, noiseScale: 3.0, aoMode: 0, flatR: 0.44 }); regNormal(M.cap, 0.22); regEnv(M.cap, 0.8);
+  // 고글: 반투명 클리어/틴트 렌즈 — 눈과 표정이 들여다보인다
+  M.lens = new THREE.MeshPhysicalMaterial({ color: 0xdff8ff, transparent: true, opacity: 0.13, roughness: 0.10, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.08, envMapIntensity: 0.75, depthWrite: false, side: THREE.DoubleSide });
+  patchStd(M.lens, { rim: 0.5, rimPower: 2.2, rimColor: 0xffffff, noiseAmp: 0.0, noiseScale: 1.0, aoMode: 0, flatR: 0.1 }); regEnv(M.lens, 0.75);
+  M.strap = new THREE.MeshStandardMaterial({ color: 0x0f1c33, roughness: 0.42, metalness: 0.15, envMapIntensity: 0.4 });
+  M.brow = new THREE.MeshStandardMaterial({ color: 0x2a2118, roughness: 0.6, metalness: 0.0 });
+  M.eye = new THREE.MeshStandardMaterial({ color: 0x16223a, roughness: 0.25, metalness: 0.0 });
+  S.mat = M;
+}
+
+// ------------------------------------------------------------------ 랜드마크 재질
+export function buildLandmarkMats() {
+  const T = S.tex, M = S.mat;
+  M.stone = new THREE.MeshStandardMaterial({ color: 0xd8ccb9, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.45, 0.45), roughnessMap: T.concreteRough, roughness: 1.0, metalness: 0.02, envMapIntensity: 0.3 });
+  patchStd(M.stone, { rim: 0.18, rimPower: 2.6, noiseAmp: 0.72, noiseScale: 0.045, aoMode: 1, flatR: 0.9 }); regNormal(M.stone, 0.45); regEnv(M.stone, 0.3);
+  M.patina = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.patinaAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.74, metalness: 0.25, envMapIntensity: 0.7 });
+  patchStd(M.patina, { rim: 0.32, rimPower: 2.4, rimColor: 0xcff5e6, noiseAmp: 0.5, noiseScale: 0.05, aoMode: 1, flatR: 0.8 }); regNormal(M.patina, 0.55); regEnv(M.patina, 0.7);
+  M.gold = new THREE.MeshStandardMaterial({ color: 0xffd267, emissive: 0xffb43a, emissiveIntensity: 1.4, roughness: 0.3, metalness: 0.7, envMapIntensity: 1.2 });
+  patchStd(M.gold, { rim: 0.6, rimPower: 2.0, rimColor: 0xfff0b0, noiseAmp: 0.08, noiseScale: 0.3, aoMode: 0, flatR: 0.3 }); regEnv(M.gold, 1.2);
+  M.lotteGlass = (function () {
+    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.lotteTex.albedo, emissiveMap: T.lotteTex.emissive, emissive: 0xffffff, emissiveIntensity: 0.42, roughnessMap: T.lotteTex.rough, roughness: 1.0, metalness: 0.55, normalMap: T.lotteTex.normal, normalScale: new THREE.Vector2(0.8, 0.8), envMapIntensity: 1.4 });
+    patchStd(m, { rim: 0.30, rimPower: 2.4, rimColor: 0xdff2ff, noiseAmp: 0.12, noiseScale: 0.05, aoMode: 1, flatR: 0.16 }); regNormal(m, 0.8); regEnv(m, 1.4);
+    return m;
+  })();
+  M.lotteCrown = new THREE.MeshStandardMaterial({ color: 0xcfdce8, roughness: 0.26, metalness: 0.85, envMapIntensity: 1.45 });
+  patchStd(M.lotteCrown, { rim: 0.4, rimPower: 2.2, rimColor: 0xe8f6ff, noiseAmp: 0.1, noiseScale: 0.05, aoMode: 0, flatR: 0.22 }); regEnv(M.lotteCrown, 1.45);
+  M.burjGlass = (function () {
+    const a = T.burjTex.albedo.clone(), e = T.burjTex.emissive.clone(), r = T.burjTex.rough.clone(), n = T.burjTex.normal.clone();
+    [a, e, r, n].forEach(t => { t.needsUpdate = true; t.repeat.set(1 / 16, 1 / 16); });
+    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: a, emissiveMap: e, emissive: 0xffffff, emissiveIntensity: 0.32, roughnessMap: r, roughness: 1.0, metalness: 0.58, normalMap: n, normalScale: new THREE.Vector2(0.8, 0.8), envMapIntensity: 1.4 });
+    patchStd(m, { rim: 0.34, rimPower: 2.3, rimColor: 0xdff2ff, noiseAmp: 0.12, noiseScale: 0.04, aoMode: 1, flatR: 0.15 }); regNormal(m, 0.8); regEnv(m, 1.4);
+    return m;
+  })();
+  M.glassDark = new THREE.MeshStandardMaterial({ color: 0x0b1a33, roughness: 0.35, metalness: 0.5, envMapIntensity: 0.6 });
+  regEnv(M.glassDark, 0.6);
+  // 랜드마크 전용(고도 안개 페이드용 uHaze를 따로 제어 — 플레이어 타워/보드와 공유하지 않음)
+  M.eiffel = new THREE.MeshStandardMaterial({ color: 0x8a6c50, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: T.metalRough, roughness: 1.0, metalness: 0.4, envMapIntensity: 0.85 });
+  patchStd(M.eiffel, { rim: 0.32, rimPower: 2.4, noiseAmp: 0.5, noiseScale: 0.04, aoMode: 1, flatR: 0.85 }); regNormal(M.eiffel, 0.5); regEnv(M.eiffel, 0.85);
+  M.lmSteel = new THREE.MeshStandardMaterial({ color: 0xb4c4d8, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.34, metalness: 0.72, envMapIntensity: 1.0 });
+  patchStd(M.lmSteel, { rim: 0.36, rimPower: 2.3, noiseAmp: 0.2, noiseScale: 0.05, aoMode: 0, flatR: 0.72 }); regNormal(M.lmSteel, 0.35); regEnv(M.lmSteel, 1.0);
+  M.lmConcrete = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.concreteAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.75, 0.75), roughnessMap: T.concreteRough, roughness: 1.0, metalness: 0.02, envMapIntensity: 0.35 });
+  patchStd(M.lmConcrete, { rim: 0.2, rimPower: 2.6, noiseAmp: 0.84, noiseScale: 0.09, aoMode: 1, flatR: 0.93 }); regNormal(M.lmConcrete, 0.75); regEnv(M.lmConcrete, 0.35);
+  M.lmBoard = new THREE.MeshStandardMaterial({ color: 0x2f7df6, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.9 });
+  patchStd(M.lmBoard, { rim: 0.4, rimPower: 2.2, noiseAmp: 0.28, noiseScale: 0.9, aoMode: 0, flatR: 0.78 }); regNormal(M.lmBoard, 0.25); regEnv(M.lmBoard, 0.9);
+  // 랜드마크 재질은 자체 대기 원근(하늘색 페이드)을 쓰므로 three 기본 fog는 끈다
+  [M.stone, M.patina, M.gold, M.lotteGlass, M.lotteCrown, M.burjGlass, M.glassDark, M.eiffel, M.lmSteel, M.lmConcrete, M.lmBoard, M.lmGlassBand, M.lamp, M.beacon].forEach(m => { m.fog = false; });
+}
+
+// ------------------------------------------------------------------ 조명 · 하늘 · 구름
+export function buildLights() {
+  const scene = RT.scene;
+  RT.hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x223f62, 0.92);
+  scene.add(RT.hemiLight);
+
+  const dirLight = new THREE.DirectionalLight(0xfff1d6, 3.0);
+  RT.dirLight = dirLight;
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.set(Q.shadowSize, Q.shadowSize);
+  const sc = dirLight.shadow.camera;
+  sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 160;
+  sc.updateProjectionMatrix();
+  dirLight.shadow.bias = -0.0005;
+  dirLight.shadow.normalBias = 0.03;
+  if ('radius' in dirLight.shadow) dirLight.shadow.radius = 2.2;
+  RT.sunTarget = new THREE.Object3D();
+  RT.sunTarget.position.set(0, 0, 0);
+  scene.add(RT.sunTarget);
+  dirLight.target = RT.sunTarget;
+  scene.add(dirLight);
+
+  // 그림자 OFF용 쌍둥이 라이트 (셰이더 재컴파일 없이 그림자만 끔)
+  RT.dirLightNS = new THREE.DirectionalLight(0xfff1d6, 0);
+  RT.dirLightNS.castShadow = false;
+  RT.dirLightNS.target = RT.sunTarget;
+  scene.add(RT.dirLightNS);
+
+  RT.rimLight = new THREE.DirectionalLight(0x8fd4ff, 1.4);
+  RT.rimLight.position.set(-0.6, 0.4, -1);
+  scene.add(RT.rimLight);
+  S.dirI = 3.0;
+}
+
+// v3.0 대기 산란 하늘 셰이더: Rayleigh/Mie 느낌 그라디언트 + 태양 원반·코로나 + 지평선 광학 + 디더링
+export function buildSky() {
+  const scene = RT.scene;
+  const uni = {
+    uTop: { value: new THREE.Color(0x1756bd) }, uMid: { value: new THREE.Color(0x3b84dd) }, uBot: { value: new THREE.Color(0xa9d1f1) }, uGnd: { value: new THREE.Color(0x2c4f78) },
+    uSunDir: { value: RT.SUN_DIR }, uSunCol: { value: new THREE.Color(0xfff2c8) }, uStarK: { value: 0 }, uTime: { value: 0 }
+  };
+  RT.skyUni = uni;
+  SHARED.uSkyBot.value = uni.uBot.value; SHARED.uSkyMid.value = uni.uMid.value; SHARED.uSkyTop.value = uni.uTop.value;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: uni, side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `varying vec3 vDir; uniform vec3 uTop, uMid, uBot, uGnd, uSunDir, uSunCol; uniform float uStarK, uTime;
+      float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        float a = h21(i), b = h21(i+vec2(1.0,0.0)), c = h21(i+vec2(0.0,1.0)), d = h21(i+vec2(1.0,1.0));
+        return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
+      float cfbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*n2(p); p=p*2.07+vec2(3.1,1.7); a*=0.5; } return s; }
+      void main(){
+        vec3 d = normalize(vDir);
+        float h = d.y;
+        // Rayleigh 느낌: 지평선 밝은 하늘색 → 천정 깊은 파랑
+        vec3 col = mix(uBot, uMid, smoothstep(0.0, 0.24, h));
+        col = mix(col, uTop, smoothstep(0.14, 0.80, h));
+        col = mix(col, uGnd, smoothstep(0.0, -0.25, h));
+        vec3 sd = normalize(uSunDir);
+        float sdot = max(dot(d, sd), 0.0);
+        // 태양 원반 + Mie 전방 산란 코로나(넓은 후광 → 좁은 핵)
+        col += uSunCol * (pow(sdot, 3600.0) * 42.0 + pow(sdot, 220.0) * 0.85 + pow(sdot, 24.0) * 0.20 + pow(sdot, 5.0) * 0.05);
+        // 지평선 쪽 대기 후광 (태양 방위 가까울수록 밝게)
+        float hzBand = exp(-abs(h) * 11.0);
+        vec2 dh = normalize(d.xz + vec2(1e-5)), sh2 = normalize(sd.xz + vec2(1e-5));
+        col += uSunCol * hzBand * 0.030 * (0.35 + 0.65 * pow(max(dot(dh, sh2), 0.0), 3.0));
+        // 상공 옅은 권운(시러스) — 하늘에 깊이감
+        if (h > 0.03) {
+          vec2 cp = d.xz / (h + 0.22) * 1.6 + vec2(uTime * 0.002, 0.0);
+          float cl = smoothstep(0.58, 0.92, cfbm(cp * 1.4)) * smoothstep(0.03, 0.22, h) * 0.20;
+          col = mix(col, vec3(0.96, 0.98, 1.0), cl);
+        }
+        if (uStarK > 0.01 && h > 0.02) {
+          vec2 sp = floor(d.xz / (d.y + 0.35) * 240.0);
+          float st = step(0.9965, h21(sp));
+          float tw = 0.6 + 0.4 * sin(uTime * 2.0 + h21(sp + 3.1) * 40.0);
+          col += vec3(0.9, 0.95, 1.0) * st * tw * uStarK * smoothstep(0.02, 0.3, h);
+        }
+        col += (h21(gl_FragCoord.xy) - 0.5) / 255.0;   // 밴딩 제거 디더
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1900, 40, 24), mat);
+  skyMesh.renderOrder = -10; skyMesh.frustumCulled = false;
+  scene.add(skyMesh);
+  RT.skyMesh = skyMesh;
+}
+
+// v3.0 다층 구름: 고공 원경 구름 + 뚫고 지나가는 4개 구름층(150/320/500/660m) + 위습
+export function buildClouds() {
+  const scene = RT.scene;
+  const g = new THREE.Group();
+  const r = rng(9001);
+  // 원경 구름 (기존)
+  for (let i = 0; i < 10; i++) {
+    const m = new THREE.SpriteMaterial({ map: S.tex.cloud, transparent: true, opacity: 0.2 + r() * 0.18, depthWrite: false, fog: true, color: 0xffffff });
+    const sp = new THREE.Sprite(m);
+    sp.position.set(-420 + r() * 880, 100 + r() * 520, -300 + r() * 420);
+    const s = 70 + r() * 120; sp.scale.set(s * 1.9, s * 0.85, 1);
+    sp.material.rotation = (r() - 0.5) * 0.3;
+    g.add(sp);
+  }
+  // v3.0 구름 층별 퍼프 구름 (낙하 경로 주변을 실제로 지나감 — 성기게 배치해 하늘이 뚫려 보이게)
+  S.cloudBanks = [];
+  for (const L of CLOUD_LAYERS) {
+    const rr = rng(L.seed);
+    const bank = new THREE.Group(); bank.userData.layerY = L.y;
+    bank.userData.items = [];
+    // (a) 층 위를 떠다니는 성긴 구름 (경로 반경 48~230m, 층마다 고르게 분산)
+    for (let i = 0; i < L.n; i++) {
+      const ang = (i / L.n) * TAU + (rr() - 0.5) * 0.45;
+      const rad = 48 + Math.pow(rr(), 1.5) * 190;
+      const x = POOL.cx + Math.cos(ang) * rad, z = Math.sin(ang) * rad - 10;
+      const m = new THREE.SpriteMaterial({ map: S.tex.cloudPuff, transparent: true, opacity: 0.30 + rr() * 0.22, depthWrite: false, fog: true, color: 0xffffff });
+      const sp = new THREE.Sprite(m);
+      sp.position.set(x, L.y + (rr() - 0.5) * L.h * 1.3, z);
+      const s = 22 + rr() * 34; sp.scale.set(s * 1.8, s * 0.74, 1);
+      sp.material.rotation = (rr() - 0.5) * 0.35;
+      bank.add(sp); bank.userData.items.push({ sp, base: m.opacity });
+    }
+    // (b) 낙하 경로 바로 옆을 스쳐 가는 통과 구름 (작게, 2~3개)
+    for (let i = 0; i < 3; i++) {
+      const ang = 0.25 + i * 0.35 + (rr() - 0.5) * 0.2;   // 카메라가 보는 방향 부근
+      const rad = 26 + rr() * 26;
+      const x = 3.25 + Math.cos(ang) * rad, z = Math.sin(ang) * rad;
+      const m = new THREE.SpriteMaterial({ map: S.tex.cloudPuff, transparent: true, opacity: 0.42 + rr() * 0.16, depthWrite: false, fog: true, color: 0xf6faff });
+      const sp = new THREE.Sprite(m);
+      sp.position.set(x, L.y + (rr() - 0.5) * L.h * 0.7, z);
+      const s = 14 + rr() * 16; sp.scale.set(s * 1.9, s * 0.72, 1);
+      sp.material.rotation = (rr() - 0.5) * 0.4;
+      bank.add(sp); bank.userData.items.push({ sp, base: m.opacity });
+    }
+    // 같은 층의 얇은 위습 (원경)
+    for (let i = 0; i < 5; i++) {
+      const ang = rr() * TAU, rad = 110 + rr() * 170;
+      const m = new THREE.SpriteMaterial({ map: S.tex.wisp, transparent: true, opacity: 0.20 + rr() * 0.16, depthWrite: false, fog: true, color: 0xf4f8ff });
+      const sp = new THREE.Sprite(m);
+      sp.position.set(POOL.cx + Math.cos(ang) * rad, L.y + (rr() - 0.5) * L.h, Math.sin(ang) * rad - 24);
+      const s = 40 + rr() * 60; sp.scale.set(s * 2.4, s * 0.42, 1);
+      sp.material.rotation = (rr() - 0.5) * 0.6;
+      bank.add(sp); bank.userData.items.push({ sp, base: m.opacity });
+    }
+    g.add(bank);
+    S.cloudBanks.push({ y: L.y, h: L.h, group: bank, count: bank.children.length, items: bank.userData.items });
+  }
+  scene.add(g);
+  S.cloudGroup = g;
+
+  const sunM = new THREE.SpriteMaterial({ map: S.tex.halo, color: 0xfff0c0, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false });
+  S.sunSprite = new THREE.Sprite(sunM);
+  S.sunSprite.scale.set(300, 300, 1);
+  S.sunSprite.renderOrder = -5;
+  scene.add(S.sunSprite);
+}
+
+// ------------------------------------------------------------------ 건물 파사드 병합 유틸
+export function facadeBox(w, h, d, bay, fl) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const uv = g.attributes.uv;
+  const ux = Math.max(1, Math.round(d / (4 * bay))), uz = Math.max(1, Math.round(w / (4 * bay))), uy = Math.max(1, h / (4 * fl));
+  for (let i = 0; i < uv.count; i++) {
+    const f = Math.floor(i / 4);
+    const u = uv.getX(i), v = uv.getY(i);
+    if (f === 0 || f === 1) uv.setXY(i, u * ux, v * uy);
+    else if (f === 2 || f === 3) uv.setXY(i, u * uz, v * Math.max(1, Math.round(d / (4 * bay))) * 0.5);
+    else uv.setXY(i, u * uz, v * uy);
+  }
+  return g;
+}
+export function mergeGeos(list) {
+  let vc = 0, ic = 0;
+  for (const g of list) { vc += g.attributes.position.count; ic += g.index ? g.index.count : g.attributes.position.count; }
+  const pos = new Float32Array(vc * 3), nor = new Float32Array(vc * 3), uv = new Float32Array(vc * 2);
+  const idx = new Uint32Array(ic);
+  let vo = 0, io = 0;
+  for (const g of list) {
+    pos.set(g.attributes.position.array, vo * 3);
+    nor.set(g.attributes.normal.array, vo * 3);
+    uv.set(g.attributes.uv.array, vo * 2);
+    if (g.index) { const ia = g.index.array; for (let i = 0; i < ia.length; i++) idx[io + i] = ia[i] + vo; io += ia.length; }
+    else { for (let i = 0; i < g.attributes.position.count; i++) idx[io + i] = i + vo; io += g.attributes.position.count; }
+    vo += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+
+// ------------------------------------------------------------------ 도시 · 지면 · 수영장 (v3.0)
+export function buildCity() {
+  const scene = RT.scene;
+  // v3.0 도심 지면 지도 (2400m×2400m) — 도로망·차선·횡단보도·공원·강
+  // 수영장·광장(반경 102m)은 비워 두는 링 지오메트리(구멍) — 안쪽은 물/수영장이 보인다
+  const groundGeo = new THREE.RingGeometry(102, 1200, 128, 1);
+  groundGeo.rotateX(-Math.PI / 2);
+  const ground = new THREE.Mesh(groundGeo, S.mat.groundCity);
+  ground.position.set(POOL.cx, 0.2, 0);
+  scene.add(ground);
+  S.groundMesh = ground;
+
+  // 수변 데크 링 (수영장 가장자리 30.2m → 광장 108m)
+  const deckGeo = new THREE.RingGeometry(30.15, 108, 128, 1);
+  deckGeo.rotateX(-Math.PI / 2);
+  S.tex.deckAlbedo.repeat.set(52, 52);
+  const deck = new THREE.Mesh(deckGeo, S.mat.deck);
+  deck.position.set(POOL.cx, 0.3, 0);
+  deck.receiveShadow = true;
+  scene.add(deck);
+  S.deckMesh = deck;
+
+  // 수영장 벽 (원통형 개방) + 바닥 타일·레인 라인 + 코핑(테두리)
+  const wallGeo = new THREE.CylinderGeometry(POOL.r, POOL.r, 14, 72, 1, true);
+  S.tex.tileAlbedo.repeat.set(24, 1.8);
+  const wall = new THREE.Mesh(wallGeo, S.mat.tile);
+  wall.position.set(POOL.cx, -6.7, 0);
+  scene.add(wall);
+
+  const floorGeo = new THREE.CircleGeometry(POOL.r - 0.15, 72);
+  floorGeo.rotateX(-Math.PI / 2);
+  const poolFloor = new THREE.Mesh(floorGeo, S.mat.poolFloor);
+  poolFloor.position.set(POOL.cx, POOL.floorY, 0);
+  scene.add(poolFloor);
+  S.poolFloorMesh = poolFloor;
+
+  // 코핑 (수영장 가장자리 석재 테두리) + 물넘침 홈
+  const coping = new THREE.Mesh(new THREE.TorusGeometry(POOL.r + 0.25, 0.24, 8, 96), S.mat.coping);
+  coping.rotation.x = Math.PI / 2; coping.position.set(POOL.cx, 0.32, 0);
+  scene.add(coping);
+  const gutter = new THREE.Mesh(new THREE.RingGeometry(POOL.r + 0.6, POOL.r + 1.5, 96), new THREE.MeshStandardMaterial({ color: 0x7d8fa3, roughness: 0.5, metalness: 0.2 }));
+  gutter.rotation.x = -Math.PI / 2; gutter.position.set(POOL.cx, 0.315, 0);
+  scene.add(gutter);
+
+  // 레인 로프 (수면에 뜬 부표 줄 — 6개 레인 경계)
+  (function buildLaneRopes() {
+    const zs = [-21.6, -14.4, -7.2, 7.2, 14.4, 21.6];
+    const items = [];
+    for (const z of zs) {
+      const half = Math.sqrt(Math.max(1, (POOL.r - 1.2) * (POOL.r - 1.2) - z * z));
+      for (let x = -half; x <= half; x += 0.92) items.push([POOL.cx + x, 0.05, z]);
+    }
+    const geo = new THREE.SphereGeometry(0.115, 8, 6);
+    const mesh = new THREE.InstancedMesh(geo, S.mat.rope, items.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1.55, 0.62, 1.0);
+    const col = new THREE.Color();
+    for (let i = 0; i < items.length; i++) {
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+      m4.compose(new THREE.Vector3(items[i][0], items[i][1], items[i][2]), q, sc);
+      mesh.setMatrixAt(i, m4);
+      const t = i % 5;
+      col.setHex(t === 0 ? 0xff5348 : (t === 1 ? 0xf7f7f7 : (t === 2 ? 0x2f7dff : (t === 3 ? 0xf7f7f7 : 0xffc83d))));
+      mesh.setColorAt(i, col);
+    }
+    mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    S.ropeMesh = mesh; S.ropeCount = items.length;
+  })();
+
+  // 도심 스카이라인 — 포디움·세트백 타워·옥상 설비·항공장애등·PBR 파사드 (재질별 병합 메시 5개)
+  const r = rng(4242);
+  const acc = { glass: [], conc: [], res: [], trim: [], beacon: [] };
+  const addBox = (key, w, h, d, lx, ly, lz, rot, cx, cy, cz, bay, fl) => {
+    const g = facadeBox(w, h, d, bay || 3.4, fl || 3.5);
+    g.translate(lx, ly, lz);
+    if (rot) g.rotateY(rot);
+    g.translate(cx, cy, cz);
+    acc[key].push(g);
+  };
+  const addCyl = (key, rt, rb, h, lx, ly, lz, rot, cx, cy, cz, seg) => {
+    const g = new THREE.CylinderGeometry(rt, rb, h, seg || 10);
+    g.translate(lx, ly, lz);
+    if (rot) g.rotateY(rot);
+    g.translate(cx, cy, cz);
+    acc[key].push(g);
+  };
+  const addBall = (rad, lx, ly, lz, rot, cx, cy, cz) => {
+    const g = new THREE.SphereGeometry(rad, 7, 5);
+    g.translate(lx, ly, lz);
+    if (rot) g.rotateY(rot);
+    g.translate(cx, cy, cz);
+    acc.beacon.push(g);
+  };
+  const baseY = 0.3, N = 64;
+  let placed = 0, guard = 0;
+  while (placed < N && guard++ < N * 14) {
+    const ang = r() * TAU, rad = 112 + r() * r() * 640;
+    const x = POOL.cx + Math.cos(ang) * rad, z = Math.sin(ang) * rad;
+    const azO = Math.atan2(x, -z);
+    if (azO > -0.15 && azO < 1.05) continue;          // 랜드마크 부채꼴 구역 비워 둠
+    if (Math.hypot(x - 3.25, z) < 95) continue;       // 플레이어 타워·수영장 주변 확보
+    placed++;
+    const w = 15 + r() * 20, d = 15 + r() * 20;
+    const h = 26 + Math.pow(r(), 2) * 168;
+    const rot = Math.floor(r() * 4) * Math.PI / 2 + (r() < 0.35 ? (r() - 0.5) * 0.34 : 0);
+    const key = h > 95 ? 'glass' : (r() < 0.55 ? 'conc' : 'res');
+    const nT = h > 120 ? 3 : (h > 60 ? 2 : 1);
+    const fr = nT === 1 ? [1] : (nT === 2 ? [0.62, 0.38] : [0.52, 0.28, 0.20]);
+    let y0 = 0, ww = w, dd = d, topW = w, topD = d;
+    for (let t = 0; t < nT; t++) {
+      const th = h * fr[t];
+      addBox(key, ww, th, dd, 0, y0 + th / 2, 0, rot, x, baseY, z);
+      addBox('trim', ww + 0.7, 0.6, dd + 0.7, 0, y0 + th + 0.3, 0, rot, x, baseY, z);   // 세트백 코니스 밴드
+      topW = ww; topD = dd;
+      y0 += th; ww *= 0.76; dd *= 0.76;
+    }
+    // 저층부 포디움(로비·아케이드 띠 + 캐노피)
+    const podH = 5 + r() * 4;
+    addBox('conc', w * 1.26, podH, d * 1.26, 0, podH / 2, 0, rot, x, baseY, z);
+    addBox('trim', w * 1.26 + 1.4, 0.5, d * 1.26 + 1.4, 0, podH + 0.25, 0, rot, x, baseY, z);
+    // 옥상: 파라펫 + 기계실 + 냉각탑 + 안테나 + 항공장애등
+    const ty = h + 0.6;
+    addBox('trim', topW, 1.1, 0.45, 0, ty + 0.55, topD / 2, rot, x, baseY, z);
+    addBox('trim', topW, 1.1, 0.45, 0, ty + 0.55, -topD / 2, rot, x, baseY, z);
+    addBox('trim', 0.45, 1.1, topD, topW / 2, ty + 0.55, 0, rot, x, baseY, z);
+    addBox('trim', 0.45, 1.1, topD, -topW / 2, ty + 0.55, 0, rot, x, baseY, z);
+    addBox('trim', topW * 0.42, 2.6, topD * 0.42, topW * 0.08, ty + 1.3, -topD * 0.08, rot, x, baseY, z);
+    addCyl('trim', topW * 0.10, topW * 0.12, 2.4, -topW * 0.22, ty + 1.2, topD * 0.22, rot, x, baseY, z, 10);
+    const ah = 6 + r() * 11;
+    addCyl('trim', 0.12, 0.22, ah, topW * 0.08, ty + 2.6 + ah / 2, -topD * 0.08, rot, x, baseY, z, 6);
+    addBall(0.6, topW * 0.08, ty + 2.6 + ah + 0.4, -topD * 0.08, rot, x, baseY, z);
+  }
+  const mkCity = (list, mat) => { if (!list.length) return; const m = new THREE.Mesh(mergeGeos(list), mat); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; scene.add(m); };
+  mkCity(acc.glass, S.mat.cityGlass); mkCity(acc.conc, S.mat.cityConc); mkCity(acc.res, S.mat.cityRes);
+  mkCity(acc.trim, S.mat.cityTrim); mkCity(acc.beacon, S.mat.beacon);
+  S.cityCount = placed;
+}
+
+// v3.0 수영장 수면 셰이더: 반사·굴절·노멀 물결 + 수영장 내부 청록 틴트 + 카우스틱 + 스플래시 파문
+export function buildWater() {
+  const scene = RT.scene;
+  const uni = {
+    uTime: { value: 0 }, uCamPos: { value: new THREE.Vector3() }, uCamUnder: { value: 0 },
+    uSunDir: { value: RT.SUN_DIR }, uSunCol: { value: new THREE.Color(0xfff1cf) },
+    uSkyTop: { value: new THREE.Color(0x1756bd) }, uSkyMid: { value: new THREE.Color(0x3b84dd) }, uSkyBot: { value: new THREE.Color(0xa9d1f1) },
+    uDeep: { value: new THREE.Color(0x06386a) }, uShallow: { value: new THREE.Color(0x2aa4ea) }, uPoolCol: { value: new THREE.Color(0x1f9ad0) },
+    uFogCol: { value: new THREE.Color(0xbfe0ff) }, uFogNear: { value: 100 }, uFogFar: { value: 1600 },
+    tRefl: { value: null }, uReflMatrix: { value: new THREE.Matrix4() }, uReflK: { value: 0 },
+    uCaustics: { value: 0.55 }, uSplashPos: { value: new THREE.Vector3() }, uSplashT: { value: -100 },
+    uPool: { value: new THREE.Vector3(POOL.cx, POOL.cz, POOL.r) }
+  };
+  const CAUSTIC = `
+      float wHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float wNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        float a = wHash(i), b = wHash(i+vec2(1.0,0.0)), c = wHash(i+vec2(0.0,1.0)), d = wHash(i+vec2(1.0,1.0));
+        return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
+      float wFbm(vec2 p){ float s = 0.0, a = 0.5; for(int i=0;i<4;i++){ s += a*wNoise(p); p = p*2.03 + vec2(11.3, 7.7); a *= 0.5; } return s; }
+      float wCaustic(vec2 uv, float time){
+        vec2 p = mod(uv * 6.2831853, 6.2831853) - 250.0;
+        vec2 i = p; float c = 1.0; float inten = 0.005;
+        for (int n = 0; n < 3; n++) {
+          float t = time * (1.0 - (3.5 / float(n + 1)));
+          i = p + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
+          c += 1.0 / length(vec2(p.x / (sin(i.x + t) / inten), p.y / (cos(i.y + t) / inten)));
+        }
+        c /= 3.0; c = 1.17 - pow(c, 1.4);
+        return pow(abs(c), 8.0);
+      }
+      vec2 wGrad(vec2 p, float t){
+        vec2 g = vec2(0.0);
+        vec2 d1 = normalize(vec2(0.9, 0.35));  g += d1 * 0.10  * cos(dot(p, d1) * 0.62 + t * 1.35);
+        vec2 d2 = normalize(vec2(-0.45, 0.9)); g += d2 * 0.11  * cos(dot(p, d2) * 1.31 + t * 1.90);
+        vec2 d3 = normalize(vec2(0.7, -0.7));  g += d3 * 0.105 * cos(dot(p, d3) * 2.60 - t * 2.40);
+        vec2 d4 = normalize(vec2(-0.8, -0.2)); g += d4 * 0.108 * cos(dot(p, d4) * 4.90 + t * 3.10);
+        vec2 d5 = normalize(vec2(0.25, 0.97)); g += d5 * 0.085 * cos(dot(p, d5) * 9.10 + t * 4.30);
+        return g;
+      }
+    `;
+  const fs = `
+      varying vec3 vW;
+      uniform float uTime, uReflK, uCaustics, uSplashT, uCamUnder, uFogNear, uFogFar;
+      uniform vec3 uCamPos, uSunDir, uSunCol, uDeep, uShallow, uSkyTop, uSkyMid, uSkyBot, uFogCol, uSplashPos, uPoolCol, uPool;
+      uniform sampler2D tRefl; uniform mat4 uReflMatrix;
+      ${CAUSTIC}
+      vec3 skyFromDir(vec3 d){
+        float y = clamp(d.y, 0.0, 1.0);
+        vec3 c = mix(uSkyBot, uSkyMid, smoothstep(0.0, 0.3, y));
+        c = mix(c, uSkyTop, smoothstep(0.25, 0.85, y));
+        float cl = smoothstep(0.5, 0.9, wFbm(d.xz / (y + 0.3) * 1.4 + vec2(uTime * 0.008, 0.0)));
+        c = mix(c, vec3(1.0), cl * 0.3);
+        float sd = max(dot(d, normalize(uSunDir)), 0.0);
+        c += uSunCol * (pow(sd, 220.0) * 2.4 + pow(sd, 14.0) * 0.25);
+        return c;
+      }
+      void main(){
+        vec2 p = vW.xz; float t = uTime;
+        vec2 g = wGrad(p, t);
+        float foam = 0.0;
+        // 수영장 내부 마스크 (개방된 원통 수영장)
+        float poolD = length(p - uPool.xy);
+        float poolIn = 1.0 - smoothstep(uPool.z - 0.7, uPool.z + 0.25, poolD);
+        // 수영장 가장자리 물넘침 스파클
+        float edge = smoothstep(uPool.z - 1.6, uPool.z - 0.2, poolD) * poolIn;
+        g += normalize(p - uPool.xy + vec2(1e-4)) * edge * 0.22 * sin(poolD * 5.0 - t * 3.0);
+        if (uSplashT > -50.0) {
+          float age = t - uSplashT;
+          if (age > 0.0 && age < 8.0) {
+            vec2 dv = p - uSplashPos.xz; float r = length(dv) + 0.0001;
+            float ring = sin((r - age * 7.0) * 2.4) * exp(-age * 0.85) * exp(-r * 0.05);
+            g += (dv / r) * ring * 0.5;
+            foam = smoothstep(0.0, 0.12, age) * exp(-age * 1.1) * (1.0 - smoothstep(0.5 + age * 2.6, 1.3 + age * 3.2, r));
+          }
+        }
+        vec3 V = uCamPos - vW; float dist = length(V); V /= max(dist, 0.0001);
+        float fogF = clamp((dist - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 1.0);
+        vec3 col; float alpha = 0.9;
+        if (uCamUnder > 0.5) {
+          // 수중에서 올려다본 수면: 스넬 창 + 전반사
+          vec3 Nu = normalize(vec3(-g.x * 0.5, 1.0, -g.y * 0.5));
+          float cosI = clamp(dot(-V, Nu), 0.0, 1.0);
+          float win = smoothstep(0.55, 0.74, cosI);
+          float ca = wCaustic(p * 0.22, t * 0.8) + wCaustic(p * 0.13 + 2.0, t * 0.6) * 0.6;
+          vec3 skyUp = mix(uSkyBot, uSkyMid, 0.55) * 1.15;
+          vec3 winCol = skyUp + uSunCol * ca * 0.9 * uCaustics;
+          vec3 tir = mix(uDeep * 0.55, uShallow * 0.8, 0.35 + 0.25 * ca * uCaustics);
+          col = mix(tir, winCol, win);
+          col += vec3(0.9, 0.97, 1.0) * foam * 0.9;
+          col = mix(col, uFogCol, fogF * 0.55);
+          alpha = 0.86;
+        } else {
+          vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
+          float ndv = clamp(dot(N, V), 0.0, 1.0);
+          float fres = 0.02 + 0.98 * pow(1.0 - ndv, 4.0);
+          vec3 R = reflect(-V, N); R.y = abs(R.y);
+          vec3 sky = skyFromDir(normalize(R));
+          vec3 body = mix(uDeep, uShallow, 0.35 + 0.45 * ndv);
+          float ca = wCaustic(p * 0.16, t * 0.55) + wCaustic(p * 0.1 + 3.0, t * 0.42) * 0.6;
+          // 수영장 안쪽: 밝은 청록 물빛 + 타일 반사 + 레인 그림자 힌트
+          if (poolIn > 0.001) {
+            vec3 poolBody = mix(uPoolCol * 0.62, uPoolCol * 1.12, 0.25 + 0.65 * ndv);
+            float lane = 1.0 - smoothstep(0.0, 0.55, abs(sin((p.y) * 0.5236)));
+            poolBody = mix(poolBody, poolBody * 0.55, lane * 0.5);
+            poolBody += uSunCol * ca * 0.55 * uCaustics;
+            body = mix(body, poolBody, poolIn);
+          }
+          col = mix(body, sky, clamp(fres, 0.0, 0.85));
+          col += uSunCol * ca * 0.4 * uCaustics;
+          float sd = max(dot(R, normalize(uSunDir)), 0.0);
+          col += uSunCol * (pow(sd, 320.0) * 3.2 + pow(sd, 26.0) * 0.3);
+          col += vec3(0.86, 0.95, 1.0) * foam * 1.25;
+          col += vec3(0.92, 0.98, 1.0) * edge * 0.18;
+          if (uReflK > 0.001) {
+            vec4 pr = uReflMatrix * vec4(vW, 1.0);
+            vec2 ruv = pr.xy / max(pr.w, 0.0001);
+            ruv += N.xz * 0.045 + vec2(sin(t * 1.3 + p.y * 0.5), cos(t * 1.1 + p.x * 0.4)) * 0.004;
+            vec4 rc = texture2D(tRefl, clamp(ruv, vec2(0.002), vec2(0.998)));
+            float k = uReflK * clamp(0.16 + 0.84 * fres, 0.0, 1.0);
+            col = mix(col, rc.rgb, k);
+          }
+          col = mix(col, uFogCol, fogF * 0.62);
+          alpha = 0.9;
+        }
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: uni, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: true,
+    vertexShader: `varying vec3 vW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+    fragmentShader: fs
+  });
+  const geo = new THREE.PlaneGeometry(1400, 1400, 1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const waterMesh = new THREE.Mesh(geo, mat);
+  waterMesh.position.set(POOL.cx, 0, 0);
+  waterMesh.renderOrder = 3;
+  waterMesh.frustumCulled = false;
+  scene.add(waterMesh);
+  RT.waterMesh = waterMesh;
+  S.waterUni = uni;
+}
+
+// ------------------------------------------------------------------ 환경맵 (HDRI PMREM)
+export function makeEnvCanvas(zone) {
+  const W = 512, H = 256;
+  return makeCanvas(W, H, (c) => {
+    const pal = zone === 0 ? ['#04081c', '#0c2564', '#6ea8f0', '#cfe4ff'] : (zone === 1 ? ['#0b2a6b', '#2f7ad6', '#9fd8ff', '#e8f6ff'] : ['#1a62c4', '#5fb0f2', '#c6eaff', '#f4fbff']);
+    const gr = c.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0.0, pal[0]);
+    gr.addColorStop(0.32, pal[1]);
+    gr.addColorStop(0.48, pal[2]);
+    gr.addColorStop(0.505, pal[3]);
+    gr.addColorStop(0.52, zone === 0 ? '#3a5a8c' : '#557a9e');
+    gr.addColorStop(0.72, zone === 0 ? '#27436e' : '#3b5f86');
+    gr.addColorStop(1.0, '#16294a');
+    c.fillStyle = gr; c.fillRect(0, 0, W, H);
+    const hz = c.createLinearGradient(0, H * 0.42, 0, H * 0.56);
+    hz.addColorStop(0, 'rgba(255,255,255,0)'); hz.addColorStop(0.5, 'rgba(255,255,255,0.4)'); hz.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = hz; c.fillRect(0, H * 0.42, W, H * 0.14);
+    const r = rng(7700 + zone * 37);
+    for (let i = 0; i < 30; i++) {
+      const x = r() * W, y = H * (0.24 + r() * 0.22), rx = W * (0.035 + r() * 0.075), ry = H * (0.012 + r() * 0.026);
+      const cg = c.createRadialGradient(x, y, 0, x, y, rx);
+      cg.addColorStop(0, 'rgba(255,255,255,' + (0.12 + r() * 0.18).toFixed(2) + ')'); cg.addColorStop(1, 'rgba(255,255,255,0)');
+      c.save(); c.translate(x, y); c.scale(1, ry / rx); c.translate(-x, -y); c.fillStyle = cg; c.beginPath(); c.arc(x, y, rx, 0, TAU); c.fill(); c.restore();
+    }
+    const sx = W * 0.68, sy = H * 0.24, R = W * 0.15;
+    const sg = c.createRadialGradient(sx, sy, 0, sx, sy, R);
+    sg.addColorStop(0, '#fff6dd'); sg.addColorStop(0.12, '#fff0c0'); sg.addColorStop(0.4, 'rgba(255,246,220,0.5)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = sg; c.beginPath(); c.arc(sx, sy, R, 0, TAU); c.fill();
+    if (zone === 0) {
+      for (let i = 0; i < 140; i++) { c.fillStyle = 'rgba(255,255,255,' + (0.3 + r() * 0.7).toFixed(2) + ')'; c.fillRect(r() * W, r() * H * 0.42, 1.2, 1.2); }
+    }
+  });
+}
+export function getEnvTex(zone) {
+  if (!S.envCache) S.envCache = {};
+  if (S.envCache[zone]) return S.envCache[zone];
+  try {
+    const cv = makeEnvCanvas(zone);
+    const eq = new THREE.CanvasTexture(cv);
+    eq.mapping = THREE.EquirectangularReflectionMapping;
+    eq.colorSpace = THREE.SRGBColorSpace;
+    if (!S.pmrem) S.pmrem = new THREE.PMREMGenerator(RT.renderer);
+    const rt = S.pmrem.fromEquirectangular(eq);
+    eq.dispose();
+    S.envCache[zone] = rt.texture;
+    return rt.texture;
+  } catch (e) { console.warn('[sky] env', e && e.message); return null; }
+}
+export function setEnvZone(zone) {
+  const scene = RT.scene;
+  if (S.envZone === zone && scene.environment) return;
+  const t = getEnvTex(zone);
+  if (t) { scene.environment = t; S.envZone = zone; }
+}
+
+// ------------------------------------------------------------------ 랜드마크 빌더 (v2.2 상세 유지)
+export function own(geo) { geo.userData._own = true; return geo; }
+export function clearGroup(g) {
+  for (let i = g.children.length - 1; i >= 0; i--) {
+    const c = g.children[i];
+    c.traverse(o => {
+      if (o.geometry && o.geometry.userData && o.geometry.userData._own) { try { o.geometry.dispose(); } catch (e) {} }
+      if (o.isSprite && o.material && o.material.userData && o.material.userData._own) { try { o.material.dispose(); } catch (e) {} }
+    });
+    g.remove(c);
+  }
+}
+export function box(w, h, d, mat, x, y, z) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  if (mat === S.mat.concrete || mat === S.mat.board) {
+    const uv = geo.attributes.uv;
+    const su = Math.max(1, Math.round(Math.max(w, d) / 1.6)), sv = Math.max(1, Math.round(Math.max(h, d) / 1.6));
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+  }
+  const m = new THREE.Mesh(own(geo), mat);
+  m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+export function addAOBlob(parent, x, y, z, sx, sz, opacity) {
+  const mat = new THREE.MeshBasicMaterial({ map: S.tex.shadowBlob, color: 0x02060f, transparent: true, opacity: opacity == null ? 0.5 : opacity, depthWrite: false });
+  mat.userData._own = true;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  m.geometry.userData._own = true;
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y, z); m.scale.set(sx, sz, 1);
+  m.renderOrder = 1;
+  m.userData.isAO = true;
+  parent.add(m);
+  FX.ao.push(m);
+  m.visible = !!GFX.on.ao;
+  return m;
+}
+export function buildTopDeck(g, H) {
+  const M = S.mat;
+  g.add(box(4.5, 0.34, 4.0, M.concrete, -1.85, H - 0.17, 0));
+  const board = box(4.0, 0.11, 1.05, M.board, 2.2, H - 0.055, 0);
+  g.add(board);
+  g.add(box(0.5, 0.34, 1.2, M.steel, 0.4, H - 0.24, 0));
+  const railMat = M.steel;
+  for (const z of [-1.9, 1.9]) {
+    for (const x of [-3.9, -2.6, -1.3]) g.add(box(0.06, 1.05, 0.06, railMat, x, H + 0.52, z));
+    g.add(box(2.8, 0.06, 0.06, railMat, -2.6, H + 1.05, z));
+    g.add(box(2.8, 0.04, 0.04, railMat, -2.6, H + 0.62, z));
+  }
+  for (const x of [-3.9]) {
+    for (const z of [-0.7, 0.7]) g.add(box(0.06, 1.05, 0.06, railMat, x, H + 0.52, z));
+    g.add(box(0.06, 0.06, 4.0, railMat, x, H + 1.05, 0));
+    g.add(box(0.04, 0.04, 4.0, railMat, x, H + 0.62, 0));
+  }
+  addAOBlob(g, 3.25, H + 0.02, 0, 2.3, 2.3, 0.55);
+  addAOBlob(g, -1.2, H + 0.02, 0, 2.6, 3.4, 0.32);
+}
+export function buildPlatformTower(g, H) {
+  const M = S.mat;
+  const legX = [-3.2, -0.8], legZ = [-1.3, 1.3];
+  for (const x of legX) for (const z of legZ) g.add(box(0.55, H, 0.55, M.concrete, x, H / 2, z));
+  for (const y of [H * 0.42, H * 0.8]) {
+    for (const z of legZ) g.add(box(2.95, 0.3, 0.34, M.concrete, -2.0, y, z));
+    for (const x of legX) g.add(box(0.34, 0.3, 2.9, M.concrete, x, y, 0));
+  }
+  for (const z of legZ) {
+    const len = Math.hypot(2.4, H * 0.42);
+    const brace = box(0.2, len, 0.2, M.steel, -2.0, H * 0.21, z);
+    brace.rotation.z = Math.atan2(2.4, H * 0.42);
+    g.add(brace);
+  }
+  if (H >= 10) {
+    const y5 = Math.min(5, H * 0.5);
+    g.add(box(2.0, 0.22, 2.6, M.concrete, -2.6, y5, 0));
+    g.add(box(2.2, 0.09, 0.9, M.board, 0.0, y5 - 0.045, 0));
+  }
+  addAOBlob(g, -2.0, 0.36, 0, 7.5, 5.5, 0.5);
+}
+
+export function barBetween(parent, a, b, r1, r2, mat, radial) {
+  const dir = new THREE.Vector3().subVectors(b, a); const len = dir.length();
+  const geo = new THREE.CylinderGeometry(r2, r1, len, radial || 8);
+  geo.translate(0, len / 2, 0);
+  const m = new THREE.Mesh(own(geo), mat);
+  m.position.copy(a);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  m.frustumCulled = false;
+  parent.add(m);
+  return m;
+}
+export function landmarkMesh(parent, geo, mat, x, y, z) {
+  const m = new THREE.Mesh(own(geo), mat);
+  m.position.set(x || 0, y || 0, z || 0); m.frustumCulled = false;
+  parent.add(m);
+  return m;
+}
+export function compassBar(mesh, e, o) { return mesh; }
+
+export function buildOlympicPlatform(g, it) {
+  const M = S.mat, G = new THREE.Group();
+  G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  landmarkMesh(G, new THREE.BoxGeometry(7.0, 10, 5.0), M.lmConcrete, 0, 5, 0);
+  const decks = [[5, 1.0], [7.5, 1.0], [10, 1.5]];
+  for (const [h, bw] of decks) {
+    landmarkMesh(G, new THREE.BoxGeometry(8.2, 0.32, 6.0), M.lmConcrete, -0.6, h - 0.16, 0);
+    landmarkMesh(G, new THREE.BoxGeometry(4.0, 0.12, bw), M.lmBoard, 4.0, h - 0.06, 0);
+    landmarkMesh(G, new THREE.BoxGeometry(8.2, 0.06, 0.06), M.lmSteel, -0.6, h + 0.95, 2.95);
+    for (const x of [-4.6, -2.8, -1.0, 0.8, 2.6]) landmarkMesh(G, new THREE.BoxGeometry(0.07, 0.95, 0.07), M.lmSteel, x, h + 0.48, 2.95);
+  }
+  landmarkMesh(G, new THREE.BoxGeometry(0.9, 10, 1.4), M.lmSteel, -3.6, 5, -2.6);
+}
+
+export function buildStatue(g, it) {
+  const M = S.mat, G = new THREE.Group();
+  G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  const star = new THREE.Shape(); const NST = 11;
+  for (let i = 0; i < NST * 2; i++) {
+    const a = i / (NST * 2) * TAU, r = (i % 2 === 0) ? 34 : 19;
+    const px = Math.cos(a) * r, pz = Math.sin(a) * r;
+    if (i === 0) star.moveTo(px, pz); else star.lineTo(px, pz);
+  }
+  star.closePath();
+  const fortGeo = new THREE.ExtrudeGeometry(star, { depth: 7, bevelEnabled: false });
+  fortGeo.rotateX(-Math.PI / 2);
+  landmarkMesh(G, fortGeo, M.stone);
+  const ped = [
+    [7, 20.5, 20.5, 0, 0], [9.5, 19.5, 19.5, 0, 0], [12, 18.6, 18.6, 0, 0],
+    [28, 15.6, 15.6, 0, 0], [35, 14.6, 14.6, 0, 0], [37.5, 16.0, 16.0, 0, 0], [39.2, 16.2, 16.2, 0, 0], [40.2, 13.0, 13.0, 0, 0]
+  ];
+  landmarkMesh(G, loftGeo(ped, 16, 16, { e: 3.4 }), M.stone);
+  const robe = [
+    [40.2, 10.6, 9.2, 0, 0], [43, 12.4, 10.2, 0, 0], [50, 11.0, 9.4, 0.3, 0], [58, 9.0, 8.2, 0.4, 0],
+    [64, 8.0, 7.6, 0.2, 0], [69, 8.9, 8.6, 0, 0], [73.5, 7.4, 7.2, 0, 0], [76.2, 3.6, 3.4, 0.2, 0]
+  ];
+  landmarkMesh(G, loftGeo(robe, 18, 22, { e: 2.2 }), M.patina);
+  const head = landmarkMesh(G, new THREE.SphereGeometry(3.4, 18, 14), M.patina, 0.2, 79.6, 0); head.scale.set(0.95, 1.12, 0.9);
+  landmarkMesh(G, new THREE.CylinderGeometry(3.5, 3.6, 1.2, 18), M.patina, 0.2, 82.4, 0);
+  for (let k = -3; k <= 3; k++) {
+    const a = k * 0.30;
+    const ray = landmarkMesh(G, new THREE.ConeGeometry(0.55, 6.0 - Math.abs(k) * 0.35, 6), M.patina, 0.2 + Math.sin(a) * 4.6, 84.0 + Math.cos(a) * 4.4, 0.6);
+    ray.rotation.z = -a; ray.rotation.x = -0.12;
+  }
+  const shR = new THREE.Vector3(-5.6, 72.5, 0.5), elR = new THREE.Vector3(-7.6, 80.5, 1.0), haR = new THREE.Vector3(-8.4, 87.2, 1.2);
+  barBetween(G, shR, elR, 2.0, 1.5, M.patina, 10);
+  barBetween(G, elR, haR, 1.4, 1.0, M.patina, 10);
+  const sleeve = landmarkMesh(G, new THREE.ConeGeometry(2.6, 9.5, 10, 1, true), M.patina, -6.6, 77.8, 0.8); sleeve.rotation.z = -0.28;
+  landmarkMesh(G, new THREE.CylinderGeometry(1.7, 0.8, 1.4, 12), M.patina, -8.45, 88.5, 1.2);
+  landmarkMesh(G, new THREE.ConeGeometry(1.25, 3.6, 10), M.gold, -8.5, 91.2, 1.2);
+  const shL = new THREE.Vector3(5.4, 72.0, 0.3), elL = new THREE.Vector3(6.4, 65.5, 0.8), haL = new THREE.Vector3(4.9, 60.6, 1.2);
+  barBetween(G, shL, elL, 1.9, 1.4, M.patina, 10);
+  barBetween(G, elL, haL, 1.3, 1.0, M.patina, 10);
+  const tablet = landmarkMesh(G, new THREE.BoxGeometry(2.4, 7.6, 1.3), M.patina, 4.8, 59.4, 1.3); tablet.rotation.z = 0.16; tablet.rotation.y = 0.2;
+  landmarkMesh(G, new THREE.CylinderGeometry(20.8, 21.2, 1.4, 22), M.stone, 0, 7.4, 0);
+  landmarkMesh(G, new THREE.CylinderGeometry(19.6, 19.8, 1.2, 22), M.stone, 0, 12.2, 0);
+  landmarkMesh(G, new THREE.CylinderGeometry(16.2, 16.6, 1.2, 22), M.stone, 0, 28.4, 0);
+  landmarkMesh(G, new THREE.CylinderGeometry(16.8, 16.8, 1.1, 22), M.stone, 0, 37.9, 0);
+  landmarkMesh(G, new THREE.SphereGeometry(1.35, 10, 8), M.lamp, -8.5, 92.3, 1.2);
+}
+
+export function buildEiffel(g, it) {
+  const M = S.mat, G = new THREE.Group();
+  G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  const sAt = (y) => {
+    if (y <= 57) return 27 + 35 * Math.pow(Math.max(0, 1 - y / 57), 2.3);
+    if (y <= 115) return lerp(27, 13.5, (y - 57) / 58);
+    if (y <= 196) return lerp(13.5, 6.2, (y - 115) / 81);
+    if (y <= 276) return lerp(6.2, 2.0, (y - 196) / 80);
+    return lerp(2.0, 0.6, (y - 276) / 24);
+  };
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const pts = [];
+    for (let i = 0; i <= 12; i++) { const y = i / 12 * 57; const s = sAt(y); pts.push(new THREE.Vector3(sx * s, y, sz * s)); }
+    landmarkMesh(G, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 4.2, 7, false), M.eiffel);
+  }
+  const faces = [
+    (x, y, s) => new THREE.Vector3(x, y, s), (x, y, s) => new THREE.Vector3(x, y, -s),
+    (x, y, s) => new THREE.Vector3(s, y, x), (x, y, s) => new THREE.Vector3(-s, y, x)
+  ];
+  for (const f of faces) {
+    const pts = [];
+    for (let i = 0; i <= 10; i++) {
+      const th = i / 10 * Math.PI, y = 9 + Math.sin(th) * 33, s = sAt(y) * 1.04;
+      pts.push(f(Math.cos(th) * s, y, s));
+    }
+    landmarkMesh(G, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 14, 2.3, 6, false), M.eiffel);
+  }
+  const bars = [];
+  const yLevels = [57]; let yy = 57; const stepY = (276 - 57) / 22;
+  while (yy < 276 - 0.01) { yy += stepY; yLevels.push(Math.min(276, yy)); }
+  for (let l = 0; l < yLevels.length - 1; l++) {
+    const y0 = yLevels[l], y1 = yLevels[l + 1], s0 = sAt(y0), s1 = sAt(y1), th = lerp(2.6, 0.7, l / (yLevels.length - 1));
+    const C0 = [[s0, s0], [s0, -s0], [-s0, -s0], [-s0, s0]], C1 = [[s1, s1], [s1, -s1], [-s1, -s1], [-s1, s1]];
+    for (let c = 0; c < 4; c++) {
+      const a = C0[c], b = C0[(c + 1) % 4], a2 = C1[c], b2 = C1[(c + 1) % 4];
+      bars.push([a[0], y0, a[1], a2[0], y1, a2[1], th * 1.15]);
+      bars.push([a2[0], y1, a2[1], b2[0], y1, b2[1], th]);
+      bars.push([a[0], y0, a[1], b2[0], y1, b2[1], th * 0.62]);
+      bars.push([b[0], y0, b[1], a2[0], y1, a2[1], th * 0.62]);
+    }
+  }
+  const mesh = new THREE.InstancedMesh(own(new THREE.BoxGeometry(1, 1, 1)), M.eiffel, bars.length);
+  const m4 = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), dir = new THREE.Vector3(), mid = new THREE.Vector3(), sc = new THREE.Vector3();
+  const A = new THREE.Vector3(), B = new THREE.Vector3();
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    A.set(b[0], b[1], b[2]); B.set(b[3], b[4], b[5]);
+    dir.subVectors(B, A); const len = dir.length(); dir.divideScalar(len || 1);
+    mid.addVectors(A, B).multiplyScalar(0.5); q.setFromUnitVectors(up, dir); sc.set(b[6], len, b[6]);
+    m4.compose(mid, q, sc); mesh.setMatrixAt(i, m4);
+  }
+  mesh.instanceMatrix.needsUpdate = true; mesh.frustumCulled = false; G.add(mesh);
+  landmarkMesh(G, new THREE.BoxGeometry(2 * sAt(57) + 4, 2.4, 2 * sAt(57) + 4), M.eiffel, 0, 57, 0);
+  landmarkMesh(G, new THREE.BoxGeometry(2 * sAt(115) + 3, 2.0, 2 * sAt(115) + 3), M.eiffel, 0, 115, 0);
+  landmarkMesh(G, new THREE.BoxGeometry(2 * sAt(276) + 3, 2.4, 2 * sAt(276) + 3), M.eiffel, 0, 276, 0);
+  landmarkMesh(G, new THREE.CylinderGeometry(0.25, 1.5, 16, 8), M.lmSteel, 0, 284, 0);
+  landmarkMesh(G, new THREE.CylinderGeometry(0.05, 0.25, 8, 6), M.lmSteel, 0, 296, 0);
+  for (const yyy of [57, 115, 196]) {
+    const sw = sAt(yyy);
+    landmarkMesh(G, new THREE.BoxGeometry(2 * sw - 0.8, 1.9, 2 * sw - 0.8), M.lmGlassBand, 0, yyy + 2.1, 0);
+    for (const s of [-1, 1]) {
+      landmarkMesh(G, new THREE.BoxGeometry(2 * sw + 1.8, 0.18, 0.18), M.lmSteel, 0, yyy + 3.3, s * (sw + 0.7));
+      landmarkMesh(G, new THREE.BoxGeometry(0.18, 0.18, 2 * sw + 1.8), M.lmSteel, s * (sw + 0.7), yyy + 3.3, 0);
+    }
+    for (let a = 0; a < 8; a++) {
+      const ang = a / 8 * TAU + Math.PI / 8, R = (sw + 0.6) * 1.32;
+      landmarkMesh(G, new THREE.SphereGeometry(0.55, 6, 5), M.lamp, Math.cos(ang) * R, yyy + 3.5, Math.sin(ang) * R);
+    }
+  }
+  landmarkMesh(G, new THREE.SphereGeometry(0.9, 8, 6), M.lamp, 0, 288.4, 0);
+  landmarkMesh(G, new THREE.SphereGeometry(0.7, 8, 6), M.beacon, 0, 296.6, 0);
+}
+
+export function buildLotte(g, it) {
+  const M = S.mat, G = new THREE.Group();
+  G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  const rows = [
+    [0, 43, 43, 0, 0], [12, 42, 42, 0, 0], [60, 40, 40, 0, 0], [150, 36.5, 36.5, 0, 0],
+    [260, 32, 32, 0, 0], [360, 26.5, 26.5, 0, 0], [430, 21.5, 21.5, 0, 0], [480, 17, 17, 0, 0],
+    [503, 14.6, 14.6, 0, 0], [512, 13.6, 13.6, 0, 0]
+  ];
+  landmarkMesh(G, loftGeo(rows, 30, 44, { e: 3.1, uvU: 24, uvV: 20 }), M.lotteGlass);
+  const crown = [[512, 13.4, 13.4, 0, 0], [524, 11.6, 11.6, 0, 0], [536, 7.8, 7.8, 0, 0], [547, 3.4, 3.4, 0, 0], [555, 0.35, 0.35, 0, 0]];
+  landmarkMesh(G, loftGeo(crown, 16, 28, { e: 2.6, uvU: 14, uvV: 20 }), M.lotteCrown);
+  landmarkMesh(G, new THREE.CylinderGeometry(14.3, 14.5, 1.8, 28), M.lotteCrown, 0, 512.4, 0);
+  const slit = landmarkMesh(G, new THREE.BoxGeometry(1.8, 20, 5.0), M.glassDark, 9.8, 530, 0); slit.rotation.z = 0.31;
+  const eL = 3.1, NR = 16;
+  const rowAt = (y) => {
+    if (y <= rows[0][0]) return rows[0][1];
+    for (let i = 0; i < rows.length - 1; i++) if (y <= rows[i + 1][0]) { const t = (y - rows[i][0]) / (rows[i + 1][0] - rows[i][0]); return lerp(rows[i][1], rows[i + 1][1], t); }
+    return rows[rows.length - 1][1];
+  };
+  for (let k = 0; k < NR; k++) {
+    const th = (k + 0.5) / NR * TAU, cs = Math.cos(th), sn = Math.sin(th);
+    const csg = Math.sign(cs), sng = Math.sign(sn), acs = Math.pow(Math.abs(cs), 2 / eL), asn = Math.pow(Math.abs(sn), 2 / eL);
+    let prev = null;
+    for (const yyy of [13, 150, 300, 430, 507]) {
+      const rq = rowAt(yyy) + 0.35;
+      const pt = new THREE.Vector3(rq * csg * acs, yyy, rq * sng * asn);
+      if (prev) barBetween(G, prev, pt, 0.36, 0.36, M.lmSteel, 6);
+      prev = pt;
+    }
+  }
+  landmarkMesh(G, new THREE.SphereGeometry(0.9, 8, 6), M.lamp, 0, 514.2, 0);
+  const bm = new THREE.MeshBasicMaterial({ color: 0xff5a3c, toneMapped: true }); bm.userData._own = true;
+  landmarkMesh(G, new THREE.SphereGeometry(0.95, 10, 8), bm, 0, 555.4, 0);
+}
+
+export function yShape(L, w) {
+  const sh = new THREE.Shape();
+  const rIn = w / Math.sin(Math.PI / 3);
+  let first = true;
+  for (let k = 0; k < 3; k++) {
+    const a = Math.PI / 2 + k * TAU / 3;
+    const ix = Math.cos(a - Math.PI / 3) * rIn, iy = Math.sin(a - Math.PI / 3) * rIn;
+    const dx = Math.cos(a), dy = Math.sin(a), px = -dy, py = dx;
+    const pts = [[ix, iy], [dx * L + px * w, dy * L + py * w], [dx * L - px * w, dy * L - py * w]];
+    for (const p of pts) { if (first) { sh.moveTo(p[0], p[1]); first = false; } else sh.lineTo(p[0], p[1]); }
+  }
+  sh.closePath();
+  return sh;
+}
+export function buildBurj(g, it) {
+  const M = S.mat, G = new THREE.Group();
+  G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  const tiers = [[170, 45, 13], [260, 39, 12], [345, 33, 11], [420, 27, 10], [480, 21, 9], [525, 15.5, 8], [560, 10.5, 7], [585, 6.2, 5.2]];
+  let y0 = 0;
+  for (const t of tiers) {
+    const h = t[0] - y0;
+    const geo = new THREE.ExtrudeGeometry(yShape(t[1], t[2]), { depth: h, bevelEnabled: false });
+    geo.rotateX(-Math.PI / 2);
+    landmarkMesh(G, geo, M.burjGlass, 0, y0, 0);
+    const ledge = new THREE.ExtrudeGeometry(yShape(t[1] + 1.3, t[2] + 0.55), { depth: 1.2, bevelEnabled: false });
+    ledge.rotateX(-Math.PI / 2);
+    landmarkMesh(G, ledge, M.lmSteel, 0, t[0] - 0.6, 0);
+    y0 = t[0];
+  }
+  const sp = [[585, 3.4, 3.4], [600, 3.0, 3.0], [640, 2.3, 2.3], [680, 1.7, 1.7], [720, 1.15, 1.15], [770, 0.65, 0.65], [805, 0.35, 0.35], [828, 0.06, 0.06]];
+  landmarkMesh(G, loftGeo(sp.map(k => [k[0], k[1], k[2], 0, 0]), 22, 10, { e: 2.0 }), M.lmSteel);
+  const bm = new THREE.MeshBasicMaterial({ color: 0xff5a3c, toneMapped: true }); bm.userData._own = true;
+  landmarkMesh(G, new THREE.SphereGeometry(0.7, 8, 6), bm, 0, 828.5, 0);
+  landmarkMesh(G, new THREE.SphereGeometry(1.0, 8, 6), M.lamp, 0, 600, 0);
+}
+
+export function buildLandmarks() {
+  const scene = RT.scene;
+  const g = new THREE.Group(); scene.add(g);
+  const ui = [];
+  const M = S.mat;
+  const matMap = {
+    platform: [M.lmConcrete, M.lmBoard, M.lmSteel], statue: [M.stone, M.patina, M.gold],
+    eiffel: [M.eiffel, M.lmSteel], lotte: [M.lotteGlass, M.lotteCrown, M.glassDark], burj: [M.burjGlass, M.lmSteel]
+  };
+  const builders = { platform: buildOlympicPlatform, statue: buildStatue, eiffel: buildEiffel, lotte: buildLotte, burj: buildBurj };
+  for (const it of LMS) {
+    builders[it.key](g, it);
+    const top = 0.3 + it.h;
+    const lg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(it.x, top, it.z), new THREE.Vector3(it.x, top + it.tick, it.z)]);
+    const lm = new THREE.LineDashedMaterial({ color: 0xe4f6ff, transparent: true, opacity: 0.55, dashSize: it.tick * 0.24, gapSize: it.tick * 0.16, depthWrite: false, fog: true });
+    const line = new THREE.Line(lg, lm); line.computeLineDistances(); line.frustumCulled = false; line.renderOrder = 8;
+    scene.add(line);
+    const tex = labelTex(it.name + ' ' + it.h + 'm');
+    const sm = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.95, depthWrite: false, depthTest: true, fog: true });
+    const sp = new THREE.Sprite(sm); sp.center.set(0.5, 0); sp.position.set(it.x, top + it.tick * 1.04, it.z); sp.renderOrder = 9;
+    scene.add(sp);
+    ui.push({ key: it.key, name: it.name, h: it.h, x: it.x, z: it.z, top: top, labelY: top + it.tick, sprite: sp, line: line, mats: matMap[it.key] || [] });
+  }
+  S.lmGroup = g; S.lmUi = ui;
+}
+
+export function updateLandmarks() {
+  const camera = RT.camera;
+  if (!S.lmUi || !camera) return;
+  const fovR = camera.fov * Math.PI / 180;
+  const tanH = Math.tan(fovR / 2);
+  const camY = camera.position.y;
+  for (let i = 0; i < S.lmUi.length; i++) {
+    const it = S.lmUi[i];
+    const dist = Math.max(1, Math.hypot(it.x - camera.position.x, it.labelY - camera.position.y, it.z - camera.position.z));
+    const frac = Q.mobile ? 0.050 : 0.040;
+    const wH = dist * 2 * tanH * frac, wW = wH * (560 / 76);
+    it.sprite.scale.set(wW, wH, 1);
+    // v3.0 대기 원근: 거리만큼 하늘색으로 잠기되 너무 창백해지지 않게(원경 디테일 보존)
+    const dens = (S.fog && S.fog.density) ? S.fog.density : 0.0008;
+    const fDist = clamp(1 - Math.exp(-Math.pow(dens * dist * 0.78, 2)), 0, 0.84);
+    let hazeH = 0;
+    if (it.h >= 200) hazeH = 1 - smoothstep(it.h * 0.12, it.h * 0.72, camY);
+    if (W3D.under) hazeH = 1;
+    const haze = clamp((1 - (1 - hazeH) * (1 - fDist)) * 0.9, 0, 1);
+    const mats = it.mats;
+    for (let m = 0; m < mats.length; m++) {
+      const fx = mats[m].userData.fx;
+      if (fx) fx.uHaze.value = haze;
+    }
+    const altK = clamp(1.08 - Math.abs(camY - it.top) / 900, 0.3, 1);
+    const distK = clamp(1.28 - dist / 2000, 0.35, 1);
+    const a = altK * distK * Math.pow(1 - haze, 1.2);
+    it.sprite.material.opacity = 0.95 * a;
+    it.line.material.opacity = 0.6 * a;
+    it.sprite.visible = a > 0.03; it.line.visible = a > 0.03;
+  }
+}
+
+export function landmarkInfo() {
+  const camera = RT.camera;
+  if (!S.lmUi || !camera) return [];
+  camera.updateMatrixWorld();
+  const v = new THREE.Vector3(), v2 = new THREE.Vector3();
+  return S.lmUi.map(it => {
+    const dist = Math.hypot(it.x - camera.position.x, it.top - camera.position.y, it.z - camera.position.z);
+    v.set(it.x, it.top, it.z).project(camera);
+    v2.set(it.x, 0.3, it.z).project(camera);
+    return {
+      key: it.key, h: it.h, dist: +dist.toFixed(1),
+      ndcTop: [+v.x.toFixed(3), +v.y.toFixed(3)], ndcBase: [+v2.x.toFixed(3), +v2.y.toFixed(3)],
+      inView: v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1,
+      haze: +(it.mats.length && it.mats[0].userData.fx ? it.mats[0].userData.fx.uHaze.value : 0).toFixed(2),
+      opacity: +it.sprite.material.opacity.toFixed(2), spriteVis: it.sprite.visible
+    };
+  });
+}
+
+export function buildPlayerTower(g, H) {
+  const M = S.mat;
+  const px = [-2.9, -0.8], pz = [-1.25, 1.25];
+  for (const x of px) for (const z of pz) g.add(box(0.34, H, 0.34, M.steel, x, H / 2, z));
+  const levels = Math.max(1, Math.round(H / clamp(H / 26, 4, 12)));
+  const bars = [];
+  const yOf = (i) => (i / levels) * (H - 0.2);
+  const corners = [[px[0], pz[1]], [px[1], pz[1]], [px[1], pz[0]], [px[0], pz[0]]];
+  for (let i = 0; i < levels; i++) {
+    const y0 = yOf(i), y1 = yOf(i + 1);
+    for (let f = 0; f < 4; f++) {
+      const A = corners[f], B = corners[(f + 1) % 4];
+      bars.push([A[0], y1, A[1], B[0], y1, B[1], 0.12]);
+      if (i % 2 === 0) bars.push([A[0], y0, A[1], B[0], y1, B[1], 0.085]);
+      else bars.push([B[0], y0, B[1], A[0], y1, A[1], 0.085]);
+    }
+  }
+  const mesh = new THREE.InstancedMesh(own(new THREE.BoxGeometry(1, 1, 1)), M.steel, bars.length);
+  const m4 = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), dir = new THREE.Vector3(), mid = new THREE.Vector3(), sc = new THREE.Vector3();
+  const A = new THREE.Vector3(), B = new THREE.Vector3();
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    A.set(b[0], b[1], b[2]); B.set(b[3], b[4], b[5]);
+    dir.subVectors(B, A); const len = dir.length(); dir.divideScalar(len || 1);
+    mid.addVectors(A, B).multiplyScalar(0.5); q.setFromUnitVectors(up, dir); sc.set(b[6], len, b[6]);
+    m4.compose(mid, q, sc); mesh.setMatrixAt(i, m4);
+  }
+  mesh.instanceMatrix.needsUpdate = true; mesh.frustumCulled = false; g.add(mesh);
+}
+
+export function buildWorld(H, force) {
+  if (!W3D.ok) return;
+  if (!force && Math.abs(H - W3D.worldH) < 0.01) return;
+  W3D.worldH = H;
+  clearGroup(RT.towerGroup);
+  FX.ao.length = 0;      // 타워 AO 데칼은 재생성
+  const style = H <= 25 ? 'platform' : 'tower';
+  W3D.style = style;
+  if (style === 'platform') buildPlatformTower(RT.towerGroup, H);
+  else buildPlayerTower(RT.towerGroup, H);
+  buildTopDeck(RT.towerGroup, H);
+  setEnvZone(H > 450 ? 0 : (H > 120 ? 1 : 2));
+  if (RT.dirLight) {
+    const sc = RT.dirLight.shadow.camera;
+    const ext = 16;
+    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 160;
+    sc.updateProjectionMatrix();
+  }
+  CAM.init = false;   // 카메라 스냅
+  CAM.freeze = null;
+}
+
+// ------------------------------------------------------------------ 빛줄기 · 수중 광선 · 부유 먼지
+export function buildEffects() {
+  const scene = RT.scene, camera = RT.camera;
+  const ug = new THREE.Group();
+  const list = [];
+  const r = rng(7001);
+  for (let i = 0; i < 9; i++) {
+    const mat = new THREE.MeshBasicMaterial({ map: S.tex.ray, color: 0x9fe8ff, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 36), mat);
+    m.position.set(POOL.cx + (r() - 0.5) * 44, -17.5, (r() - 0.5) * 44);
+    m.rotation.z = (r() - 0.5) * 0.45;
+    m.rotation.y = r() * Math.PI;
+    m.renderOrder = 4;
+    ug.add(m);
+    list.push({ m, ph: r() * 6 });
+  }
+  ug.visible = false;
+  scene.add(ug);
+  S.urayGroup = ug; S.uray = list;
+
+  const sg = new THREE.Group();
+  const slist = [];
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.SpriteMaterial({ map: S.tex.ray, color: 0xfff2c8, transparent: true, opacity: 0.12, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+    const sp = new THREE.Sprite(mat);
+    sp.position.set((i - 1) * 7.5, 9.5, -34);
+    sp.scale.set(20 + i * 4, 26 + i * 2, 1);
+    sg.add(sp);
+    slist.push({ sp, ph: i * 1.9, bx: sp.position.x, bsx: sp.scale.x, bsy: sp.scale.y });
+  }
+  camera.add(sg);
+  S.shaftGroup = sg; S.shafts = slist;
+
+  const N = 110;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(N * 3);
+  const rr = rng(3003);
+  for (let i = 0; i < N; i++) { pos[i * 3] = (rr() - 0.5) * 30; pos[i * 3 + 1] = (rr() - 0.5) * 30; pos[i * 3 + 2] = (rr() - 0.5) * 30; }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({ map: S.tex.halo, color: 0xd8f0ff, size: 0.11, sizeAttenuation: true, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  const motes = new THREE.Points(geo, mat);
+  motes.frustumCulled = false; motes.renderOrder = 2;
+  scene.add(motes);
+  S.motes = motes;
+}
+
+// ------------------------------------------------------------------ 대기 업데이트 (하늘·구름·바다·안개·조명)
+export function updateAtmosphere3(rawDt) {
+  const camera = RT.camera, skyUni = RT.skyUni, skyMesh = RT.skyMesh;
+  const scene = RT.scene;
+  const t = S.time;
+  const camY = camera.position.y;
+  const under = camY < -0.02;
+  W3D.under = under;
+  const altM = Math.max(0, camY);
+  const k = clamp((altM - 15) / 800, 0, 1);
+
+  skyUni.uTop.value.copy(C.topLo).lerp(C.topHi, k);
+  skyUni.uMid.value.copy(C.midLo).lerp(C.midHi, k);
+  skyUni.uBot.value.copy(C.botLo).lerp(C.botHi, k);
+  skyUni.uGnd.value.copy(C.gndLo).lerp(C.gndHi, k);
+  skyUni.uStarK.value = smoothstep(0.55, 0.95, k);
+  skyUni.uTime.value = t;
+  skyMesh.position.copy(camera.position);
+  skyMesh.visible = !under;
+  S.cloudGroup.visible = !under;
+  S.sunSprite.visible = !under;
+  // v3.0: 타이틀(정지) 상태에서 카메라가 구름층 고도 근처면 그 층 구름을 부드럽게 걷어내 시야 확보
+  const gSt = S.gameRef ? S.gameRef.state : 'ready';
+  for (let b = 0; b < (S.cloudBanks ? S.cloudBanks.length : 0); b++) {
+    const bk = S.cloudBanks[b];
+    const d = Math.abs(camY - bk.y);
+    const k = (gSt !== 'diving') ? smoothstep(32, 92, d) : 1;
+    if (k !== bk.lastK) {
+      for (let j = 0; j < bk.items.length; j++) bk.items[j].sp.material.opacity = bk.items[j].base * k;
+      bk.lastK = k;
+    }
+    bk.group.visible = k > 0.01;
+  }
+  S.sunSprite.position.copy(camera.position).addScaledVector(RT.SUN_DIR, 1500);
+  for (let i = 0; i < S.cloudGroup.children.length; i++) {
+    const c = S.cloudGroup.children[i];
+    c.position.x += (1.6 + (i % 3) * 1.2) * rawDt;
+    if (c.position.x > 860) c.position.x = -560;
+  }
+
+  const volOn = !!GFX.on.volumetric;
+  const W = S.waterUni;
+  W.uTime.value = S.animT;
+  W.uCamPos.value.copy(camera.position);
+  W.uCamUnder.value = under ? 1 : 0;
+  W.uSkyTop.value.copy(skyUni.uTop.value);
+  W.uSkyMid.value.copy(skyUni.uMid.value);
+  W.uSkyBot.value.copy(skyUni.uBot.value);
+
+  const F = S.fog;
+  if (under) {
+    const depth = -camY;
+    const dk = smoothstep(0, 35, depth);
+    F.color.copy(C.underLo).lerp(C.underHi, dk);
+    F.density = volOn ? lerp(0.024, 0.046, dk) : 0.00002;
+    scene.background.copy(F.color);
+    W.uFogCol.value.copy(F.color);
+    W.uFogNear.value = 0.2;
+    W.uFogFar.value = volOn ? 2.0 / F.density : 6000;
+  } else {
+    F.color.copy(C.fogLo).lerp(C.fogHi, k);
+    F.density = volOn ? lerp(0.00058, 0.00030, k) : 0.000015;
+    scene.background.set(0x0a1a3a);
+    W.uFogCol.value.copy(F.color);
+    W.uFogNear.value = 120 + altM * 0.4;
+    W.uFogFar.value = volOn ? (1.5 / F.density) : 6000;
+  }
+
+  const urayOn = under && volOn && camY > -75;
+  S.urayGroup.visible = urayOn;
+  if (urayOn) {
+    const fade = clamp(1 - (-camY) / 75, 0.12, 1);
+    for (const r of S.uray) {
+      r.m.material.opacity = (0.12 + 0.14 * (0.6 + 0.4 * Math.sin(t * 0.7 + r.ph))) * fade;
+    }
+  }
+  const shaftOn = !under && volOn;
+  S.shaftGroup.visible = shaftOn;
+  if (shaftOn) {
+    for (const r of S.shafts) {
+      r.sp.material.opacity = 0.052 + 0.024 * Math.sin(t * 0.6 + r.ph);
+      r.sp.position.x = r.bx + Math.sin(t * 0.2 + r.ph) * 0.6;
+    }
+  }
+  S.motes.visible = volOn;
+  if (volOn) {
+    const mp = S.motes.geometry.attributes.position.array;
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    for (let i = 0; i < mp.length; i += 3) {
+      const dx = mp[i] - cx, dy = mp[i + 1] - cy, dz = mp[i + 2] - cz;
+      if (dx > 15) mp[i] -= 30; else if (dx < -15) mp[i] += 30;
+      if (dy > 15) mp[i + 1] -= 30; else if (dy < -15) mp[i + 1] += 30;
+      if (dz > 15) mp[i + 2] -= 30; else if (dz < -15) mp[i + 2] += 30;
+    }
+    S.motes.geometry.attributes.position.needsUpdate = true;
+    S.motes.material.opacity = under ? 0.38 : 0.42;
+  }
+
+  // 조명 방향: 그림자 카메라가 다이버를 따라감
+  const dvx = S.lastDiverX != null ? S.lastDiverX : 0, dvy = S.lastDiverY != null ? S.lastDiverY : 0;
+  RT.sunTarget.position.set(dvx + 1.2, dvy, 0);
+  RT.dirLight.position.copy(RT.sunTarget.position).addScaledVector(RT.SUN_DIR, 60);
+  RT.dirLightNS.position.copy(RT.dirLight.position);
+  RT.rimLight.position.set(camera.position.x - RT.SUN_DIR.x * 10, camera.position.y + 3, camera.position.z - 12);
+  RT.rimLight.target.position.set(dvx, dvy, 0);
+  RT.rimLight.target.updateMatrixWorld();
+
+  const gTop = under ? C.gradeTopU : C.gradeTopA, gBot = under ? C.gradeBotU : C.gradeBotA;
+  POST.gradeTop.copy(gTop); POST.gradeBot.copy(gBot);
+  POST.gradeOp = under ? 0.2 : lerp(0.07, 0.13, k);
+  if (S.beaconHalo) S.beaconHalo.material.opacity = 0.55 + 0.4 * Math.sin(t * 2.4);
+  if (S.cityBeaconMat) { const bl = Math.pow(Math.max(0, Math.sin(t * 2.1)), 4); S.cityBeaconMat.color.setRGB(0.55 + 0.45 * bl, 0.14 + 0.30 * bl, 0.10 + 0.16 * bl); }
+}
