@@ -1547,7 +1547,7 @@
     S.refl = R;
   }
 
-  const _rDir = new THREE.Vector3(), _rLook = new THREE.Vector3(), _rSkyP = new THREE.Vector3();
+  let _rDir = null, _rLook = null, _rSkyP = null;
   function reflectPass() {
     const R = S.refl;
     if (!R || !R.ok || !waterMesh) return;
@@ -1587,7 +1587,7 @@
   }
 
   // ------------------------------------------------------------------ 후처리 (블룸 · 모션 블러 · ACES · 색감)
-  const POST = { ready: false, w: 0, h: 0, cur: 0, rtA: null, rtB: null, bw: 0, bh: 0, rtBright: null, rtBlurA: null, rtBlurB: null, scene: null, cam: null, mat: null, brightMat: null, blurMat: null, motionK: 0, feedbackK: 0, hasPrev: false, half: false, renders: 0, bloomRenders: 0, lastActive: false, needResize: true, gradeTop: new THREE.Color(0xfff0d0), gradeBot: new THREE.Color(0x6fb0ff), gradeOp: 0.08 };
+  const POST = { ready: false, w: 0, h: 0, cur: 0, rtA: null, rtB: null, bw: 0, bh: 0, rtBright: null, rtBlurA: null, rtBlurB: null, scene: null, cam: null, mat: null, brightMat: null, blurMat: null, motionK: 0, feedbackK: 0, hasPrev: false, half: false, renders: 0, bloomRenders: 0, lastActive: false, needResize: true, gradeTop: null, gradeBot: null, gradeOp: 0.08 };
 
   function initPost() {
     try {
@@ -1711,7 +1711,7 @@
     rt.texture.generateMipmaps = false;
     return rt;
   }
-  const _dbSize = new THREE.Vector2();
+  let _dbSize = null;
   function postEnsure() {
     renderer.getDrawingBufferSize(_dbSize);
     const cap = 1400;
@@ -2868,6 +2868,9 @@
 
     SUN_DIR = new THREE.Vector3(-0.36, 0.82, 0.45).normalize();
     V3.a = new THREE.Vector3(); V3.b = new THREE.Vector3();
+    _rDir = new THREE.Vector3(); _rLook = new THREE.Vector3(); _rSkyP = new THREE.Vector3();
+    _dbSize = new THREE.Vector2();
+    POST.gradeTop = new THREE.Color(0xfff0d0); POST.gradeBot = new THREE.Color(0x6fb0ff);
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a1a3a);
