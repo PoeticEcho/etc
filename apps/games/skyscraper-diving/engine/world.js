@@ -1104,12 +1104,13 @@ export function updateLandmarks() {
     const wH = dist * 2 * tanH * frac, wW = wH * (560 / 76);
     it.sprite.scale.set(wW, wH, 1);
     // v3.0 대기 원근: 거리만큼 하늘색으로 잠기되 너무 창백해지지 않게(원경 디테일 보존)
+    // v4.2: 원경 랜드마크(롯데월드타워 555m·부르즈 할리파 828m 등)가 과하게 뿌옇지 않도록 안개 계수를 낮춤 — 실루엣·디테일 선명하게, 원근감은 유지
     const dens = (S.fog && S.fog.density) ? S.fog.density : 0.0008;
-    const fDist = clamp(1 - Math.exp(-Math.pow(dens * dist * 0.78, 2)), 0, 0.84);
+    const fDist = clamp(1 - Math.exp(-Math.pow(dens * dist * 0.64, 2)), 0, 0.72);
     let hazeH = 0;
-    if (it.h >= 200) hazeH = 1 - smoothstep(it.h * 0.12, it.h * 0.72, camY);
+    if (it.h >= 200) hazeH = 1 - smoothstep(it.h * 0.08, it.h * 0.60, camY);
     if (W3D.under) hazeH = 1;
-    const haze = clamp((1 - (1 - hazeH) * (1 - fDist)) * 0.9, 0, 1);
+    const haze = clamp((1 - (1 - hazeH) * (1 - fDist)) * 0.78, 0, 1);
     const mats = it.mats;
     for (let m = 0; m < mats.length; m++) {
       const fx = mats[m].userData.fx;

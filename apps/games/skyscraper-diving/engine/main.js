@@ -1,9 +1,10 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.1 — main.js
+   스카이스크래퍼 다이빙 v4.2 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
    (v4.1: 우주 해금 = 850m 끝에서 3초 홀드 — 3→2→1 카운트다운·원형 게이지·틱 사운드·진동, 손 떼거나 내리면 즉시 취소)
+   (v4.2: 모바일 짧은 우주 힌트 칩 · 우주 연출 품질 계수(퍼프/스파크/후광/pixelRatio) · 원경 랜드마크 안개 완화)
    ============================================================================ */
 import { TAU, clamp, lerp, damp, smoothstep, P, SPACE } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
@@ -23,7 +24,7 @@ import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
   gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
   gfxSetDirect, gfxSimFps, gfxAdaptStep, gfxAdaptFeed, gfxAll, gfxRecommended, gfxRecompute, GFX, GFX_KEYS, GFX_META,
-  GFX_STEPS, GFX_ADAPT, GFX_UI, POST, gfxToast
+  GFX_STEPS, GFX_ADAPT, GFX_UI, POST, gfxToast, gfxSpaceQ
 } from './gfx.js';
 import { AudioEngine } from './audio.js';
 import {
@@ -150,7 +151,8 @@ function unlockEls() {
     fg: document.getElementById('unlockRingFg'),
     lbl: document.getElementById('unlockHoldLbl'),
     sub: document.getElementById('unlockHoldSub'),
-    sr: document.getElementById('unlockHoldSr')
+    sr: document.getElementById('unlockHoldSr'),
+    hint: document.getElementById('spaceHint')
   };
   return UNLOCK_UI;
 }
@@ -163,8 +165,30 @@ function unlockHoldInfo() {
 }
 function updateTopHint() {
   const E = unlockEls();
-  const atTop = !!UI.inpHeight && parseInt(UI.inpHeight.value, 10) >= 850 && !isSpaceUnlocked() && !game.spaceMode && game.state === 'ready';
+  const unlocked = isSpaceUnlocked();
+  const atTop = !!UI.inpHeight && parseInt(UI.inpHeight.value, 10) >= 850 && !unlocked && !game.spaceMode && game.state === 'ready';
   if (E.ctrl) E.ctrl.classList.toggle('at-top', atTop && !HOLD.active);
+  // v4.2 모바일 짧은 우주 힌트: 해금 전 · 지구 모드에서만 노출. 850m에 닿으면 문구를 "지금 3초만 꾹 버티세요!"로 바꿔준다.
+  // 해금 완료(또는 우주 모드)면 hidden 으로 완전히 숨기고, 3초 홀드 중에는 .holding CSS 로 opacity 0 처리한다.
+  if (E.hint) {
+    E.hint.classList.toggle('hidden', unlocked || !!game.spaceMode);
+    E.hint.classList.toggle('at-top', atTop && !HOLD.active);
+    E.hint.classList.toggle('dim', game.state !== 'ready');
+  }
+}
+function spaceHintInfo() {
+  const el = unlockEls().hint;
+  if (!el) return null;
+  const cs = window.getComputedStyle(el), b = el.getBoundingClientRect();
+  const vis = cs.display !== 'none' && parseFloat(cs.opacity) > 0.05;
+  return {
+    unlocked: isSpaceUnlocked(), spaceMode: !!game.spaceMode,
+    hiddenClass: el.classList.contains('hidden'), atTop: el.classList.contains('at-top'), dim: el.classList.contains('dim'),
+    holding: el.closest('.height-ctrl') ? el.closest('.height-ctrl').classList.contains('holding') : false,
+    display: cs.display, opacity: +(parseFloat(cs.opacity) || 0).toFixed(2), visible: vis,
+    text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+    box: { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) }
+  };
 }
 function setHoldNum(n) {
   const E = unlockEls();
@@ -180,6 +204,7 @@ function showHoldUI(show) {
   if (UI.inpHeight) UI.inpHeight.classList.toggle('holding', !!show);
   if (E.box) { E.box.classList.toggle('show', !!show); E.box.setAttribute('aria-hidden', show ? 'false' : 'true'); }
   if (E.fg) E.fg.style.strokeDashoffset = UNLOCK_RING_C.toFixed(2);
+  try { updateTopHint(); } catch (e) {}   // v4.2: 홀드 중에는 at-top 글로우·힌트 강조를 끄고 CSS 로 힌트를 숨긴다
 }
 function beginUnlockHold(src) {
   if (HOLD.active || isSpaceUnlocked() || game.spaceMode || game.state !== 'ready') return false;
@@ -496,17 +521,26 @@ function resize3D() {
   if (!W3D.ok) return;
   const renderer = RT.renderer, camera = RT.camera;
   const w = wrapper.clientWidth || 1, h = wrapper.clientHeight || 1;
-  const dpr = Math.min(window.devicePixelRatio || 1, Q.dprCap);
+  const dpr = Math.min(window.devicePixelRatio || 1, Q.dprCap) * gfxSpaceQ().dpr;   // v4.2: 자동 품질 level 에 따른 pixelRatio 계수 반영
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   POST.needResize = true;
 }
+// v4.2 우주 인지형 자동 품질: 자동 품질 단계(0→3)가 바뀌면 렌더러 pixelRatio 도 함께 조절 (level 0·1=1.0 · level 2=0.88 · level 3=0.75)
+function applyRenderScale() {
+  if (!W3D.ok || !RT.renderer) return;
+  const base = Math.min(window.devicePixelRatio || 1, Q.dprCap);
+  const pr = Math.max(0.5, base * gfxSpaceQ().dpr);
+  if (Math.abs(RT.renderer.getPixelRatio() - pr) > 0.002) { RT.renderer.setPixelRatio(pr); POST.needResize = true; }
+}
+HOOKS.applyRenderScale = applyRenderScale;
 function resize() { resize3D(); }
 
 // ------------------------------------------------------------------ 훅 연결
 HOOKS.setDiverMood = setDiverMood;
+HOOKS.onState = () => { try { updateTopHint(); } catch (e) {} };   // v4.2: ready/diving/finished 상태에 따라 모바일 힌트 강도(dim) 갱신
 HOOKS.clearSplash3 = clearSplash3;
 HOOKS.getSpineBend = getSpineBend;   // v3.1: TUCK 허리 굽힘 보정 (골반→머리 벡터 기준 입수각 판정)
 HOOKS.onReset = (full) => {
@@ -788,12 +822,16 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.1',
+  version: 'v4.2',
   get game() { return game; }, P,
   GFX,
   // v4.1 850m 3초 홀드 해금 검증 핸들
   unlockHold: unlockHoldInfo,
   cancelHold: () => { cancelUnlockHold(); return unlockHoldInfo(); },
+  // v4.2 모바일 힌트 · 우주 연출 품질 · pixelRatio 검증 핸들
+  hint: spaceHintInfo,
+  spaceQ: () => Object.assign({}, gfxSpaceQ()),
+  pixelRatio: () => (RT.renderer ? +RT.renderer.getPixelRatio().toFixed(3) : null),
   // v4.0 우주 모드 검증 핸들
   spaceInfo: () => spaceInfo(),
   space: () => spaceInfo(),

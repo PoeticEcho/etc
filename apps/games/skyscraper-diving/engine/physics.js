@@ -71,6 +71,7 @@ export function updateLabels() {
 export function resetGame(fullReset = true) {
   if (fullReset) {
     game.state = 'ready';
+    if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
     UI.sidebar.classList.remove('away');
     UI.sidebar.style.display = '';
     UI.scorePanel.classList.add('hidden');
@@ -130,6 +131,7 @@ export function resetGame(fullReset = true) {
 export function startDive() {
   if (game.state !== 'ready') return;
   game.state = 'diving';
+  if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
   game.diveClock = 0;
 
   UI.sidebar.classList.add('away');
@@ -361,6 +363,7 @@ export function bodyLowY(a) {
 
 export function handleEntry() {
   game.state = 'finished';
+  if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
   game.finishT = 0; game.surfacing = false; game.surfK = 0;
   UI.actionArea.classList.add('hidden');
   UI.depthContainer.classList.remove('hidden'); // 수심 게이지 표시

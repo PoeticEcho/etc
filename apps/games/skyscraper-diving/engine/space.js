@@ -14,7 +14,7 @@ import { clearGroup, setEnvZone } from './world.js';
 import { texFromCanvas } from './textures.js';
 import { buildShuttle, createShuttleMats } from './shuttle.js';
 import { AudioEngine } from './audio.js';
-import { gfxToast } from './gfx.js';
+import { gfxToast, gfxSpaceQ } from './gfx.js';
 
 const _v = { x: 0, y: 0, z: 0 };
 const _pv = { x: 0, y: 0, z: 0 };
@@ -509,10 +509,12 @@ export function onSpaceEntry(wx, splashSize, isRip) {
   const sp = S.space; if (!sp) return false;
   const heat = game.space.heat;
   if (heat <= 0.18) return false;
+  // v4.2: 자동 품질 단계에 따라 수증기 폭발 퍼프 수를 조절 (level 0=100% · level 3=33%)
+  const q = gfxSpaceQ();
   sp.steamBurst++;
   game.space.steam = true;
   // (1) 거대한 하얀 수증기 기둥 (초반부터 높게 솟음)
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < Math.max(9, Math.round(26 * q.puff)); i++) {
     const tallY = (i % 3 === 0) ? 1.6 + Math.random() * 4.2 : 0.2 + Math.random() * 1.8;
     spawnPuff(wx + (Math.random() - 0.5) * 1.9, tallY, (Math.random() - 0.5) * 1.9, {
       kind: 'steam', vx: (Math.random() - 0.5) * 0.8, vy: 2.4 + Math.random() * 6.2, vz: (Math.random() - 0.5) * 0.8,
@@ -520,15 +522,16 @@ export function onSpaceEntry(wx, splashSize, isRip) {
     });
   }
   // (2) 사방으로 퍼지는 미스트
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * TAU + Math.random() * 0.3, rad = 1.2 + Math.random() * 5.6;
+  const n2 = Math.max(7, Math.round(22 * q.puff));
+  for (let i = 0; i < n2; i++) {
+    const a = (i / n2) * TAU + Math.random() * 0.3, rad = 1.2 + Math.random() * 5.6;
     spawnPuff(wx + Math.cos(a) * rad, 0.3 + Math.random() * 1.6, Math.sin(a) * rad, {
       kind: 'steam', vx: Math.cos(a) * (1.0 + Math.random() * 2.4), vy: 0.8 + Math.random() * 2.8, vz: Math.sin(a) * (1.0 + Math.random() * 2.4),
       life: 0.9 + Math.random() * 0.9, s0: 1.3 + Math.random() * 0.9, s1: 3.8 + Math.random() * 3.0, op: 0.40, color: 0xf6fbff
     });
   }
   // (3) 큰 안개 덩어리
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < Math.max(2, Math.round(5 * q.puff)); i++) {
     spawnPuff(wx + (Math.random() - 0.5) * 4, 1.2 + Math.random() * 2.5, (Math.random() - 0.5) * 3, {
       kind: 'steam', vx: (Math.random() - 0.5) * 0.8, vy: 0.6 + Math.random() * 1.4, vz: (Math.random() - 0.5) * 0.8,
       life: 1.2 + Math.random() * 0.8, s0: 3.0, s1: 10.5 + Math.random() * 2.5, op: 0.28, color: 0xf4faff
@@ -560,8 +563,9 @@ function triggerSonicBoom(dx, dy) {
   try { AudioEngine.sonicBoom(); } catch (e) {}
   try { if (HOOKS.domBoom) HOOKS.domBoom(); } catch (e) {}
   // 응축 미스트 링
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * TAU;
+  const nv = Math.max(6, Math.round(16 * gfxSpaceQ().puff));
+  for (let i = 0; i < nv; i++) {
+    const a = (i / nv) * TAU;
     spawnPuff(dx + Math.cos(a) * 1.3, dy + (Math.random() - 0.5) * 0.8, Math.sin(a) * 1.3, {
       kind: 'vapor', vx: Math.cos(a) * 3.0, vy: 0.2, vz: Math.sin(a) * 3.0, life: 0.85, s0: 0.55, s1: 1.9, op: 0.55, color: 0xffffff
     });
@@ -575,7 +579,9 @@ function passRing(r, dx, dy) {
   rings.combo++; rings.best = Math.max(rings.best, rings.combo); rings.passed++;
   const gain = 2 * rings.combo; rings.bonus += gain;
   const gold = r.gold;
-  for (let i = 0; i < 30; i++) {
+  // v4.2: 자동 품질 단계에 따라 링 통과 스파크 수 조절 (level 0=30 · level 3=7)
+  const ns = Math.max(6, Math.round(30 * gfxSpaceQ().spark));
+  for (let i = 0; i < ns; i++) {
     const a = Math.random() * TAU, rr = 2.7 * (0.8 + Math.random() * 0.35), sp2 = 1.5 + Math.random() * 5.5;
     spawnSpark(r.x + Math.cos(a) * rr, r.y + Math.sin(a) * rr, (Math.random() - 0.5) * 0.8, {
       vx: Math.cos(a) * sp2, vy: Math.sin(a) * sp2 + 1.2, vz: (Math.random() - 0.5) * 3.5, life: 0.55 + Math.random() * 0.55,
@@ -593,6 +599,7 @@ function passRing(r, dx, dy) {
 // ------------------------------------------------------------------ 카메라 추적 배경·플라즈마·스파크·퍼프·오디오 업데이트
 export function updateSpace(rawDt) {
   const sp = S.space; if (!sp || !sp.ready) return;
+  const q = gfxSpaceQ();   // v4.2 우주 연출 품질 계수 (자동 품질 level 0→3)
   const dtR = clamp(rawDt == null ? 0.01667 : rawDt, 0.0001, 0.1);
   const dtS = dtR * clamp(game.timeScale, 0.02, 1);
   const spaceOn = !!game.spaceMode;
@@ -685,9 +692,9 @@ export function updateSpace(rawDt) {
       const capS = 1 + 0.15 * Math.sin((S.time || 0) * 22);
       PL.capMat.opacity = (0.55 + 0.35 * Math.sin((S.time || 0) * 28)) * k;
       PL.cap.scale.set(capS, 0.72 * capS, capS);
-      if (PL.haloMat) PL.haloMat.opacity = 0.34 * k * fl;
+      if (PL.haloMat) PL.haloMat.opacity = 0.34 * k * fl * q.halo;
       // 불티 파티클 스트림
-      sp.sparkAcc += dtS * (110 + 260 * k);
+      sp.sparkAcc += dtS * (110 + 260 * k) * q.spark;
       while (sp.sparkAcc >= 1) {
         sp.sparkAcc -= 1;
         const a = Math.random() * TAU, rad = 0.35 + Math.random() * 0.85;
@@ -702,15 +709,19 @@ export function updateSpace(rawDt) {
   }
 
   // ---- v4.1 재진입 연기 흔적: 플라즈마 콘 뒤로 탄 연기 퍼프가 위로 흘러 올라간다 (빛나는 불티와 대비)
+  // v4.2: 크기·투명도·지속·밀도를 올려 더 또렷하고 역동적으로. 퍼프는 다이버 뒤(z<0)에서 태어나 실루엣을 가리지 않고,
+  //       자동 품질 단계(level 0→3)에 따라 생성률을 q.trail 로 낮춘다.
   if (PL && sp.plasmaK > 0.25 && st === 'diving' && W3D.ok) {
-    sp.trailAcc = (sp.trailAcc || 0) + dtS * (14 + 18 * sp.plasmaK);
+    sp.trailAcc = (sp.trailAcc || 0) + dtS * (20 + 24 * sp.plasmaK) * q.trail;
     const fallV = Math.min(0, diveVy) * 0.90;      // 다이버와 함께 떨어져 뒤에 잔류하는 연기 기둥
     while (sp.trailAcc >= 1) {
       sp.trailAcc -= 1;
-      const side = (Math.random() - 0.5) * 0.95;
-      spawnPuff(dx + side, dy + 0.45 + Math.random() * 1.1, (Math.random() - 0.5) * 0.7, {
-        kind: 'smoke', vx: (Math.random() - 0.5) * 0.8, vy: fallV + 0.8 + Math.random() * 2.2, vz: (Math.random() - 0.5) * 0.5,
-        life: 0.50 + Math.random() * 0.40, s0: 0.52 + Math.random() * 0.26, s1: 2.3 + Math.random() * 1.1, op: 0.78, color: Math.random() < 0.5 ? 0x1f1714 : 0x33241c
+      const side = (Math.random() - 0.5) * 1.15;
+      const wide = Math.random() < 0.32 ? 1.45 : 1.0;
+      spawnPuff(dx + side * wide, dy + 0.35 + Math.random() * 1.25, -0.15 - Math.random() * 0.75, {
+        kind: 'smoke', vx: (Math.random() - 0.5) * 1.15, vy: fallV + 0.9 + Math.random() * 2.6, vz: (Math.random() - 0.5) * 0.35,
+        life: 0.72 + Math.random() * 0.50, s0: 0.58 + Math.random() * 0.34, s1: 3.0 + Math.random() * 1.5, op: 0.86,
+        color: Math.random() < 0.5 ? 0x241a16 : 0x3b2a22
       });
     }
   }
@@ -779,8 +790,9 @@ export function updateSpace(rawDt) {
     const hp = S.diver.parts.head.getWorldPosition(new THREE.Vector3());
     if (sp.steamMode === 'happy') {
       sp.puffAcc += dtS;
-      while (sp.puffAcc >= 0.065 && sp.emitT < 7.5) {
-        sp.puffAcc -= 0.065;
+      const iv = 0.065 / Math.max(0.2, q.puff);
+      while (sp.puffAcc >= iv && sp.emitT < 7.5) {
+        sp.puffAcc -= iv;
         const side = (Math.random() - 0.5) * 0.95;
         spawnPuff(hp.x + side, hp.y + 0.02 + (Math.random() - 0.5) * 0.3, hp.z + (Math.random() - 0.5) * 0.45, {
           kind: 'wisp', vx: (Math.random() - 0.5) * 0.28, vy: 0.30 + Math.random() * 0.5, vz: 0,
@@ -789,8 +801,9 @@ export function updateSpace(rawDt) {
       }
     } else if (sp.steamMode === 'light') {
       sp.puffAcc += dtS;
-      while (sp.puffAcc >= 0.26 && sp.emitT < 3.5) {
-        sp.puffAcc -= 0.26;
+      const iv = 0.26 / Math.max(0.2, q.puff);
+      while (sp.puffAcc >= iv && sp.emitT < 3.5) {
+        sp.puffAcc -= iv;
         spawnPuff(hp.x + (Math.random() - 0.5) * 0.5, hp.y + 0.12, hp.z + (Math.random() - 0.5) * 0.3, {
           kind: 'wisp', vx: (Math.random() - 0.5) * 0.25, vy: 0.28 + Math.random() * 0.4, vz: 0,
           life: 1.2 + Math.random() * 0.7, s0: 0.24, s1: 0.8 + Math.random() * 0.3, op: 0.34, color: 0xf4fbff
@@ -798,8 +811,9 @@ export function updateSpace(rawDt) {
       }
     } else if (sp.steamMode === 'smoke') {
       sp.smokeAcc += dtS;
-      while (sp.smokeAcc >= 0.115 && sp.emitT < 7.0) {
-        sp.smokeAcc -= 0.115;
+      const iv = 0.115 / Math.max(0.2, q.puff);
+      while (sp.smokeAcc >= iv && sp.emitT < 7.0) {
+        sp.smokeAcc -= iv;
         const dark = Math.random() < 0.5;
         const sgn = Math.random() < 0.5 ? -1 : 1;
         spawnPuff(hp.x + sgn * (0.10 + Math.random() * 0.24), hp.y + 0.26 + Math.random() * 0.14, hp.z + (Math.random() - 0.5) * 0.22, {
@@ -894,6 +908,7 @@ export function spaceInfo() {
   };
   const BD = sp.backdrop;
   const rings = game.rings;
+  const q = gfxSpaceQ();
   let puffsActive = 0; for (const p of sp.puffs) if (p.active) puffsActive++;
   return {
     unlocked: isSpaceUnlocked(), spaceMode: !!game.spaceMode, modeActive: !!sp.modeActive,
@@ -912,7 +927,9 @@ export function spaceInfo() {
       total: rings.total, passed: rings.passed, combo: rings.combo, best: rings.best, bonus: +rings.bonus.toFixed(1),
       list: rings.list.map(r => ({ y: +r.y.toFixed(1), x: +r.x.toFixed(2), active: !!r.active, passed: !!r.passed, missed: !!r.missed, visible: !!r.grp.visible }))
     },
-    fx: { puffsActive, sparks: sp.sparks ? sp.sparks.list.length : 0, plasmaVisible: !!(sp.plasma && sp.plasma.group.visible), vaporVisible: !!(sp.vapor && sp.vapor.group.visible) },
+    fx: { puffsActive, sparks: sp.sparks ? sp.sparks.list.length : 0, plasmaVisible: !!(sp.plasma && sp.plasma.group.visible), vaporVisible: !!(sp.vapor && sp.vapor.group.visible),
+      puffPool: sp.puffs.length, haloOp: sp.plasma && sp.plasma.haloMat ? +sp.plasma.haloMat.opacity.toFixed(3) : 0,
+      quality: { puff: q.puff, trail: q.trail, spark: q.spark, halo: q.halo, dpr: q.dpr } },
     maxMach: +game.space.maxMach.toFixed(2), spins: +(game.space.spins || 0).toFixed(2)
   };
 }

@@ -3,7 +3,7 @@
    평면 수면 반사 · 후처리(블룸/모션블러/ACES/색감) · ✨ 그래픽 12종 스위치 · FPS 자동 품질
    ============================================================================ */
 import { clamp, lerp } from './constants.js';
-import { S, FX, SHARED, W3D, Q, RT, CAM } from './state.js';
+import { S, FX, SHARED, W3D, Q, RT, CAM, HOOKS } from './state.js';
 
 // ------------------------------------------------------------------ 평면 반사 (미러 패스)
 export function initReflection() {
@@ -324,6 +324,15 @@ export const GFX_META = [
   { key: 'grade', icon: '🎞️', ko: 'ACES·모션블러', en: 'Filmic + speed blur', short: 'ACES·블러' }
 ];
 export const GFX_STEPS = [['bloom', 'reflection'], ['shadows', 'volumetric'], ['caustics', 'hdri']];
+// v4.2 우주 인지형 자동 품질 계수 — 자동 품질 단계(level 0→3)에 맞춰 우주 재진입 연기 퍼프 밀도/생성률·스파크 수·플라즈마 후광·렌더러 pixelRatio 를 함께 낮춘다.
+// (지구 씬 전용 효과만 끄던 v4.1 자동 조절을 우주 모드·재진입 구간까지 확장 · level 0 = 최고 품질)
+export const GFX_SPACE_Q = [
+  { puff: 1.00, trail: 1.00, spark: 1.00, halo: 1.00, dpr: 1.00 },
+  { puff: 0.78, trail: 0.72, spark: 0.64, halo: 0.86, dpr: 1.00 },
+  { puff: 0.54, trail: 0.46, spark: 0.38, halo: 0.66, dpr: 0.88 },
+  { puff: 0.33, trail: 0.26, spark: 0.22, halo: 0.46, dpr: 0.75 }
+];
+export function gfxSpaceQ() { return GFX_SPACE_Q[clamp(GFX.level | 0, 0, GFX_SPACE_Q.length - 1)]; }
 const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
 
 export function gfxAll(v) { const o = {}; for (let i = 0; i < GFX_KEYS.length; i++) o[GFX_KEYS[i]] = !!v; return o; }
@@ -360,13 +369,14 @@ export function gfxResetAdapt() { const A = GFX_ADAPT; A.hold = 0; A.recT = 0; A
 export function gfxShortName(k) { for (let i = 0; i < GFX_META.length; i++) if (GFX_META[i].key === k) return GFX_META[i].short; return k; }
 export function gfxSetAutoLevel(lv, ev, fps) {
   lv = clamp(lv | 0, 0, GFX_STEPS.length);
-  const prev = GFX.on;
+  const prev = GFX.on, prevLevel = GFX.level;
   GFX.level = lv;
   gfxRecompute();
   gfxApply();
   const changed = [];
   for (let i = 0; i < GFX_KEYS.length; i++) { const k = GFX_KEYS[i]; if (!!prev[k] !== !!GFX.on[k]) changed.push(k); }
-  const evt = { t: +(S.time || 0).toFixed(2), ev: ev, level: lv, fps: Math.round(fps || 0), changed: changed };
+  const q = gfxSpaceQ();
+  const evt = { t: +(S.time || 0).toFixed(2), ev: ev, level: lv, fps: Math.round(fps || 0), changed: changed, spaceQ: { puff: q.puff, trail: q.trail, spark: q.spark, halo: q.halo, dpr: q.dpr } };
   GFX_ADAPT.events.push(evt); if (GFX_ADAPT.events.length > 40) GFX_ADAPT.events.shift();
   GFX_ADAPT.lastEvent = evt;
   if (changed.length) {
@@ -374,6 +384,10 @@ export function gfxSetAutoLevel(lv, ev, fps) {
     const txt = names.length <= 2 ? names.join(' · ') : (names.length + '개');
     gfxToast(ev === 'degrade' ? ('🪄 자동: 가볍게 조절했어요 · ' + txt + ' OFF') : ('🪄 자동: 그래픽을 되살렸어요 · ' + txt + ' ON'));
   } else if (ev === 'recover' && lv === 0) gfxToast('🪄 자동: 그래픽을 되살렸어요');
+  else if (lv !== prevLevel) {
+    // 지구 씬 전용 스위치는 이미 꺼져 있어도(모바일·저사양) 우주 연출 품질(퍼프·스파크·후광·pixelRatio)은 단계별로 바뀐다
+    gfxToast(ev === 'degrade' ? ('🪄 자동: 우주 연출 Lv.' + lv + ' · 퍼프 ' + Math.round(q.puff * 100) + '%') : ('🪄 자동: 우주 연출 Lv.' + lv + ' 복원'));
+  }
   return evt;
 }
 export function gfxAdaptStep(dt, active) {
@@ -422,7 +436,8 @@ export function gfxSimFps(fps, seconds) {
   const n = Math.round(seconds * fps);
   for (let i = 0; i < n; i++) gfxAdaptStep(dt, true);
   const A = GFX_ADAPT;
-  return { level: GFX.level, fps: +A.fps.toFixed(1), hold: +A.hold.toFixed(2), recT: +A.recT.toFixed(2), cool: +A.cool.toFixed(2), warmup: +A.warmup.toFixed(2), dropped: Object.keys(GFX.dropped), on: Object.assign({}, GFX.on), events: A.events.slice(-8).map(e => ({ ev: e.ev, level: e.level, fps: e.fps, changed: e.changed })) };
+  const q = gfxSpaceQ();
+  return { level: GFX.level, fps: +A.fps.toFixed(1), hold: +A.hold.toFixed(2), recT: +A.recT.toFixed(2), cool: +A.cool.toFixed(2), warmup: +A.warmup.toFixed(2), dropped: Object.keys(GFX.dropped), on: Object.assign({}, GFX.on), spaceQ: { puff: q.puff, trail: q.trail, spark: q.spark, halo: q.halo, dpr: q.dpr }, events: A.events.slice(-8).map(e => ({ ev: e.ev, level: e.level, fps: e.fps, changed: e.changed })) };
 }
 
 // 스위치 적용
@@ -454,6 +469,8 @@ export function gfxApply() {
     }
     if (POST.mat) POST.mat.uniforms.uBloomK.value = on.bloom ? 0.95 : 0;
     if (!on.grade) POST.hasPrev = false;
+    // v4.2: 우주 연출 품질 계수에 맞춰 렌더러 pixelRatio 도 조절 (level 2=0.88 · level 3=0.75 · level 0 복귀 시 1.0)
+    if (HOOKS && HOOKS.applyRenderScale) HOOKS.applyRenderScale();
   } catch (e) { if (!GFX._errOnce) { GFX._errOnce = true; console.warn('[sky] gfxApply', e && e.message); } }
   gfxSyncUI();
 }
@@ -581,6 +598,7 @@ export function gfxInfo() {
   const info = {
     ok: W3D.ok, style: W3D.style, height: W3D.worldH, under: !!W3D.under, ctxLost: !!W3D.lost, ctxRestored: W3D.restored || 0, software: !!Q.software, tier: Q.tier,
     auto: GFX.auto, level: GFX.level, base: Object.assign({}, GFX.base), on: Object.assign({}, GFX.on), dropped: Object.keys(GFX.dropped),
+    spaceQ: Object.assign({}, gfxSpaceQ()), spaceQTable: GFX_SPACE_Q.map(q => Object.assign({}, q)),
     adapt: { fps: +(GFX_ADAPT.fps || 0).toFixed(1), dispFps: +(GFX_ADAPT.dispFps || 0).toFixed(1), hold: +GFX_ADAPT.hold.toFixed(2), recT: +GFX_ADAPT.recT.toFixed(2), cool: +GFX_ADAPT.cool.toFixed(2), warmup: +GFX_ADAPT.warmup.toFixed(2), events: GFX_ADAPT.events.slice(-8) },
     render: {}
   };
@@ -596,7 +614,8 @@ export function gfxInfo() {
       fogDensity: +RT.scene.fog.density.toFixed(5), raysVisible: !!(S.urayGroup && S.urayGroup.visible), shaftsVisible: !!(S.shaftGroup && S.shaftGroup.visible), motesVisible: !!(S.motes && S.motes.visible),
       bloomK: POST.mat ? +POST.mat.uniforms.uBloomK.value.toFixed(2) : 0, bloomRenders: POST.bloomRenders, postRenders: POST.renders,
       motionK: +POST.motionK.toFixed(3), grade: !!GFX.on.grade, postActive: !!POST.lastActive, postW: POST.w, postH: POST.h,
-      envZone: S.envZone, uiOpen: GFX_UI.open, fps: +(GFX_ADAPT.dispFps || 0).toFixed(1)
+      envZone: S.envZone, uiOpen: GFX_UI.open, fps: +(GFX_ADAPT.dispFps || 0).toFixed(1),
+      pixelRatio: (RT.renderer && RT.renderer.getPixelRatio) ? +RT.renderer.getPixelRatio().toFixed(3) : null
     };
   }
   return info;
