@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
-  <!-- v3.0 — Three.js 모듈 분리(engine/*.js) · 실사 비주얼 · 공기 가르는 낙하 VFX · Web Audio 절차적 SFX -->
+  <!-- v3.1 — Three.js 모듈 분리(engine/*.js) · 실사 비주얼 · 공기 가르는 낙하 VFX · Web Audio 절차적 SFX(리버브·물방울 그레인) · 저속모드 기본 ON · 입수각 판정 수정 · 손가락/체형 마감 -->
   <!-- SEO & Primary Meta Tags -->
   <meta name="description" content="850m 초고층 빌딩에서의 아찔한 낙하 물리 시뮬레이션 인터랙티브 웹 게임" />
   <meta name="keywords" content="스카이스크래퍼 다이빙, HTML5 게임, 3D 게임, 물리 시뮬레이터, 웹게임" />
@@ -56,6 +56,9 @@
     .pill-btn{display:inline-flex; align-items:center; gap:4px; padding:6px 11px; border-radius:999px; border:1px solid #334155; background:rgba(30,41,59,.9); color:#cbd5e1; font-size:12.5px; font-weight:700; white-space:nowrap; transition:transform .1s, background .15s;}
     .pill-btn:active{transform:scale(.95);}
     .pill-btn.on{color:#4ade80;}
+    .pill-btn.slow-on{color:#4ade80; border-color:#2f6f4f; background:rgba(20,60,42,.92);}
+    .res-crit{color:#94a3b8; font-weight:600; font-size:9.5px; letter-spacing:-.1px;}
+    .tip b{color:#fdba74; font-weight:800;}
 
     /* ---------- v3.0 사운드 버튼 ---------- */
     .sound-btn.on{color:#4ade80; border-color:#2f6f4f;}
@@ -277,6 +280,7 @@
       #scoreText{font-size:36px;}
       .res-score{min-width:62px;}
       #scoreComment{font-size:13px;}
+      .res-crit{font-size:9px;}
       .res-react{font-size:10.5px; padding:1px 7px;}
       .res-badge{width:36px; height:36px; font-size:22px;}
       .res-stats{padding:4px 7px; font-size:10px;}
@@ -298,7 +302,7 @@
     <div class="hdr-btns">
       <button id="btn-sound" class="pill-btn sound-btn" type="button" aria-pressed="true" aria-label="효과음 끄기"><span id="sound-ic">🔊</span> <span id="sound-text">소리 켜짐</span></button>
       <button id="btn-cam-toggle" class="pill-btn" type="button"><span>🎥</span> <span id="cam-text">자동 카메라</span></button>
-      <button id="btn-slow-toggle" class="pill-btn" type="button"><span>🐢</span> <span id="slow-text">정상 속도</span></button>
+      <button id="btn-slow-toggle" class="pill-btn on slow-on" type="button" aria-pressed="true"><span>🐢</span> <span id="slow-text">저속모드</span></button>
     </div>
   </header>
 
@@ -347,7 +351,7 @@
         </div>
         <div class="res-bottom">
           <div class="res-stats">
-            <div>입수각 오차: <b id="res-angle">0°</b></div>
+            <div>입수각 오차: <b id="res-angle">0°</b> <span class="res-crit">· 머리부터 수직=0°</span></div>
             <div>최대 수심: <b id="res-depth">0m</b></div>
           </div>
           <button id="btn-replay" type="button">다시 도전하기</button>
@@ -433,7 +437,8 @@
 
         <div class="tip">
           <strong>💡 플레이 팁</strong>
-          꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!
+          꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!<br>
+          🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)
         </div>
       </div>
 

@@ -1,10 +1,11 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — audio.js
+   스카이스크래퍼 다이빙 v3.1 — audio.js
    Web Audio 절차적 효과음 엔진 (외부 음원 파일 0개 · 순수 합성)
-     · 낙하 바람 "쉬이이~"  : 핑크/화이트 노이즈 + 속도 연동 필터·게인·피치
-     · 회전/탭 우쉬 "휙!"   : 밴드패스 노이즈 스윕
-     · 입수 스플래시 "풍덩!" : 점수/배치기 4단계 (rip·clean·normal·belly) × 낙하 속도/높이 무게감
-     · 수중 전환(로우패스 먹먹함) + 보글보글 기포 · 부상 · 결과 차임/코믹 톤
+     · v3.1 합성 Convolution Reverb (야외 도심/수영장 반사 IR — 초기 반사 + 부드러운 감쇠 테일, dry/wet 버스 분리, 수중 진입 시 웻 감소)
+     · 낙하 바람 "쉬이이~" : 멀티밴드 핑크/브라운 노이즈 + 좌우 스테레오 공기 흐름 + 절제된 속도 공진, 저속모드에선 더 묵직하게
+     · 회전/탭 우쉬 "휙!"   : 밴드패스 노이즈 스윕 (+저속모드에서 길게 늘어짐)
+     · 입수 스플래시 "풍덩!" : 4단계(rip·clean·normal·belly) — 수면 임팩트 트랜지언트 + 저역 캐비티 공진 + 10~35개 물방울 스프레이 그레인 + 잔물결 테일 + 야외 리버브
+     · 수중: 로우패스 먹먹함 + 깊은 럼블 + 동글동글한 기포 팝 · 부상 · 결과 벨/패드 아르페지오
      · 음소거 localStorage 저장 · 첫 사용자 제스처에 AudioContext unlock
    ============================================================================ */
 import { clamp, SOUND_STORE_KEY } from './constants.js';
@@ -14,10 +15,14 @@ const S = {
   splashes: [], lastSplash: null, underOn: false, windOn: false
 };
 
+const WET_OUT = 0.42;       // 야외 리버브 기본 웻 레벨
+const WET_UNDER = 0.10;     // 수중에서는 웻을 줄여 먹먹하게
+
 export const AudioEngine = {
   ctx: null, master: null, bus: null, muffle: null, comp: null,
-  wind: null, wbub: null, muted: false, unlocked: false, ready: false,
-  onMuteChange: null,
+  dryGain: null, revSend: null, convolver: null, wetGain: null, irBuf: null,
+  wind: null, wbub: null, rumble: null, muted: false, unlocked: false, ready: false,
+  onMuteChange: null, _grains: 0, _slowK: 0,
 
   // ---- 초기화 (음소거 저장값 로드 — AudioContext 는 첫 제스처/호출 시 지연 생성)
   init() {
@@ -37,11 +42,20 @@ export const AudioEngine = {
       if (!AC) { S.errors++; return false; }
       const ctx = new AC();
       this.ctx = ctx;
-      // 마스터 체인: bus → compressor → muffle(lowpass) → master → destination
+      // 마스터 체인: (bus dry + bus→reverb wet) → compressor → muffle(lowpass) → master → destination
       this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 1; this.master.connect(ctx.destination);
       this.muffle = ctx.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 18000; this.muffle.Q.value = 0.6; this.muffle.connect(this.master);
       this.comp = ctx.createDynamicsCompressor(); this.comp.threshold.value = -10; this.comp.knee.value = 18; this.comp.ratio.value = 8; this.comp.attack.value = 0.002; this.comp.release.value = 0.22; this.comp.connect(this.muffle);
-      this.bus = ctx.createGain(); this.bus.gain.value = 1; this.bus.connect(this.comp);
+      this.bus = ctx.createGain(); this.bus.gain.value = 1;
+      // dry 버스
+      this.dryGain = ctx.createGain(); this.dryGain.gain.value = 1.0;
+      this.bus.connect(this.dryGain); this.dryGain.connect(this.comp);
+      // 합성 Convolution Reverb (야외 도심/수영장 반사 IR)
+      this.irBuf = this._makeIR(1.7, 2.9);
+      this.convolver = ctx.createConvolver(); this.convolver.buffer = this.irBuf; this.convolver.normalize = true;
+      this.revSend = ctx.createGain(); this.revSend.gain.value = 0.9;
+      this.wetGain = ctx.createGain(); this.wetGain.gain.value = WET_OUT;
+      this.bus.connect(this.revSend); this.revSend.connect(this.convolver); this.convolver.connect(this.wetGain); this.wetGain.connect(this.comp);
       // 노이즈 버퍼 (화이트·핑크·브라운)
       this._noise = { white: this._makeNoise('white'), pink: this._makeNoise('pink'), brown: this._makeNoise('brown') };
       this._buildWind();
@@ -49,6 +63,33 @@ export const AudioEngine = {
       this.ready = true;
       return true;
     } catch (e) { S.errors++; console.warn('[sky] audio init', e && e.message); this.ctx = null; return false; }
+  },
+
+  // ---- 합성 임펄스 응답: 초기 반사(빌딩·수영장 벽) + 시간에 따라 어두워지는 확산 테일
+  _makeIR(dur, decay) {
+    const ctx = this.ctx, sr = ctx.sampleRate, len = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(2, len, sr);
+    const taps = [[0.007, 0.55], [0.013, 0.42], [0.023, 0.36], [0.036, 0.28], [0.051, 0.22], [0.069, 0.16], [0.094, 0.11], [0.128, 0.075]];
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < taps.length; i++) {
+        const pos = Math.floor((taps[i][0] + (ch ? 0.0019 : 0)) * sr);
+        if (pos < len) d[pos] += (ch ? 1 : -1) * taps[i][1] * (i % 2 ? 1 : -0.8);
+      }
+      let lp = 0, lp2 = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const env = Math.exp(-t * decay) * (1 - Math.exp(-t * 90));
+        const w = Math.random() * 2 - 1;
+        const cut = 0.55 * Math.exp(-t * 1.6) + 0.04;
+        lp += (w - lp) * cut; lp2 += (lp - lp2) * cut;
+        d[i] += lp2 * env * 0.34;
+      }
+      const fade = Math.floor(sr * 0.12);
+      for (let i = 0; i < fade; i++) d[len - 1 - i] *= i / fade;
+    }
+    S.nodes++;
+    return buf;
   },
 
   _makeNoise(kind) {
@@ -60,7 +101,6 @@ export const AudioEngine = {
       const w = Math.random() * 2 - 1;
       if (kind === 'white') d[i] = w;
       else if (kind === 'pink') {
-        // Paul Kellet pink filter
         b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913;
         d[i] = clamp((b0 + b1 + b2 + w * 0.1848) * 0.22, -1, 1);
       } else { last = (last + 0.02 * w) / 1.02; d[i] = clamp(last * 3.2, -1, 1); }
@@ -69,35 +109,61 @@ export const AudioEngine = {
     return buf;
   },
 
-  _buildWind() {
+  _pan(v) {
     const ctx = this.ctx;
-    // 낮은 바람 (핑크 노이즈 → 로우패스)
-    const src = ctx.createBufferSource(); src.buffer = this._noise.pink; src.loop = true;
-    const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 320; filt.Q.value = 0.7;
-    const g = ctx.createGain(); g.gain.value = 0;
-    src.connect(filt); filt.connect(g); g.connect(this.bus); src.start();
-    // 높은 "쉬이이~" (화이트 노이즈 → 밴드패스)
-    const src2 = ctx.createBufferSource(); src2.buffer = this._noise.white; src2.loop = true;
-    const filt2 = ctx.createBiquadFilter(); filt2.type = 'bandpass'; filt2.frequency.value = 2200; filt2.Q.value = 1.1;
-    const g2 = ctx.createGain(); g2.gain.value = 0;
-    src2.connect(filt2); filt2.connect(g2); g2.connect(this.bus); src2.start();
-    // 거친 공기 흐름 (브라운 → 밴드패스)
-    const src3 = ctx.createBufferSource(); src3.buffer = this._noise.brown; src3.loop = true;
-    const filt3 = ctx.createBiquadFilter(); filt3.type = 'bandpass'; filt3.frequency.value = 420; filt3.Q.value = 0.8;
-    const g3 = ctx.createGain(); g3.gain.value = 0;
-    src3.connect(filt3); filt3.connect(g3); g3.connect(this.bus); src3.start();
-    this.wind = { src, filt, g, src2, filt2, g2, src3, filt3, g3 };
-    S.nodes += 12;
+    if (!ctx.createStereoPanner) return null;
+    const p = ctx.createStereoPanner(); p.pan.value = clamp(v, -1, 1); return p;
+  },
+
+  // ---- 낙하 바람: 멀티밴드(브라운 럼블 + 핑크 저역 + 핑크 중역 + 화이트 고역 + 절제된 공진) + 좌우 패닝 LFO
+  _buildWind() {
+    const ctx = this.ctx, bus = this.bus;
+    const layer = (buf, type, freq, q, panBase) => {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = 0;
+      src.connect(f); f.connect(g);
+      let out = g;
+      const p = this._pan(panBase);
+      if (p) { g.connect(p); out = p; }
+      out.connect(bus); src.start();
+      S.nodes += 5;
+      return { src, f, g, p };
+    };
+    const rum = layer(this._noise.brown, 'lowpass', 130, 0.55, 0.0);      // 공기 덩어리의 묵직한 럼블
+    const low = layer(this._noise.pink, 'lowpass', 300, 0.55, 0.0);       // 낮은 바람
+    const mid = layer(this._noise.pink, 'bandpass', 520, 0.5, 0.0);       // 공기 터뷸런스
+    const hi = layer(this._noise.white, 'bandpass', 2000, 0.8, 0.0);      // "쉬이이~" (톤 절제)
+    const res = layer(this._noise.white, 'bandpass', 680, 4.2, 0.0);      // 속도 공진 (휘파람 절제)
+    // 좌우 공기 흐름 LFO (서로 다른 느린 주기)
+    const mkLfo = (freq, gain, targets) => {
+      const osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = freq;
+      const g = ctx.createGain(); g.gain.value = gain; osc.connect(g);
+      for (const t of targets) if (t) g.connect(t);
+      osc.start(); S.nodes += 2; return { osc, g };
+    };
+    mkLfo(0.09, 0.30, [rum.p && rum.p.pan, low.p && low.p.pan]);
+    mkLfo(0.17, -0.36, [mid.p && mid.p.pan]);
+    mkLfo(0.13, 0.34, [hi.p && hi.p.pan]);
+    mkLfo(0.21, -0.22, [res.p && res.p.pan]);
+    this.wind = { rum, low, mid, hi, res, lfo: null, src: low.src, filt: low.f, g: low.g, src2: hi.src, filt2: hi.f, g2: hi.g, src3: mid.src, filt3: mid.f, g3: mid.g };
   },
 
   _buildUnderwaterLoop() {
     const ctx = this.ctx;
+    // 수중 기포 루프 (핑크 → 밴드패스)
     const src = ctx.createBufferSource(); src.buffer = this._noise.pink; src.loop = true;
     const filt = ctx.createBiquadFilter(); filt.type = 'bandpass'; filt.frequency.value = 380; filt.Q.value = 1.6;
     const g = ctx.createGain(); g.gain.value = 0;
     src.connect(filt); filt.connect(g); g.connect(this.bus); src.start();
     this.wbub = { src, filt, g };
-    S.nodes += 4;
+    // 깊은 수중 럼블 (브라운 → 로우패스)
+    const rsrc = ctx.createBufferSource(); rsrc.buffer = this._noise.brown; rsrc.loop = true;
+    const rf = ctx.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 95; rf.Q.value = 0.5;
+    const rg = ctx.createGain(); rg.gain.value = 0;
+    rsrc.connect(rf); rf.connect(rg); rg.connect(this.bus); rsrc.start();
+    this.rumble = { src: rsrc, filt: rf, g: rg };
+    S.nodes += 8;
   },
 
   // ---- 사용자 제스처 unlock
@@ -124,7 +190,24 @@ export const AudioEngine = {
   toggle() { return this.setMuted(!this.muted); },
   isMuted() { return this.muted; },
 
-  // ---- 낙하 바람 (매 프레임 호출)
+  // ---- 리버브 웻 레벨 (입수·결과 순간 잠깐 키웠다가 복귀 / 수중에선 먹먹하게)
+  _wetTo(level, t, tc) {
+    if (!this.wetGain) return;
+    try { this.wetGain.gain.setTargetAtTime(level, t, tc == null ? 0.04 : tc); } catch (e) {}
+  },
+  _wetBase() { return S.underOn ? WET_UNDER : WET_OUT; },
+  _duckWet(level, hold) {
+    if (!this.ctx || !this.wetGain) return;
+    const t = this.ctx.currentTime;
+    try {
+      const g = this.wetGain.gain;
+      g.cancelScheduledValues(t);
+      g.setTargetAtTime(level, t, 0.03);
+      g.setTargetAtTime(this._wetBase(), t + (hold || 0.5), 0.35);
+    } catch (e) {}
+  },
+
+  // ---- 낙하 바람 (매 프레임 호출) · slowK: 저속모드면 공기가 더 묵직하고 드라마틱하게 감속
   startWind() {
     if (!this._ensure()) return;
     this.unlock();
@@ -133,43 +216,47 @@ export const AudioEngine = {
   stopWind() {
     S.windOn = false;
     if (!this.ctx || !this.wind) return;
-    const t = this.ctx.currentTime;
+    const t = this.ctx.currentTime, w = this.wind;
     try {
-      this.wind.g.gain.setTargetAtTime(0, t, 0.15);
-      this.wind.g2.gain.setTargetAtTime(0, t, 0.15);
-      this.wind.g3.gain.setTargetAtTime(0, t, 0.15);
+      for (const k of ['rum', 'low', 'mid', 'hi', 'res']) w[k].g.gain.setTargetAtTime(0, t, 0.15);
     } catch (e) {}
   },
-  updateWind(speedK, dt, active) {
+  updateWind(speedK, dt, active, slowK) {
     if (!this.ready || !this.ctx || !this.wind) return;
     const w = this.wind, t = this.ctx.currentTime;
     const k = clamp(speedK, 0, 1);
+    const slow = clamp(slowK || 0, 0, 1);
+    this._slowK = slow;
     const on = active && S.windOn;
     try {
-      // 느린 자연 변조 (돌풍)
-      const lfo = 0.88 + 0.12 * Math.sin(t * 2.3) + 0.06 * Math.sin(t * 5.7 + 1.1);
-      const f = (240 + 2300 * k * k + 600 * k) * lfo;
-      const g = on ? (0.028 + 0.40 * Math.pow(k, 1.35)) * lfo : 0;
-      const hiF = (1700 + 3600 * k) * (0.92 + 0.08 * Math.sin(t * 3.1 + 0.4));
-      const hiG = on ? 0.11 * Math.pow(k, 2.1) : 0;
-      const roughG = on ? 0.16 * Math.pow(k, 1.1) : 0;
-      w.filt.frequency.setTargetAtTime(f, t, 0.08);
-      w.g.gain.setTargetAtTime(g, t, 0.10);
-      w.filt2.frequency.setTargetAtTime(hiF, t, 0.07);
-      w.g2.gain.setTargetAtTime(hiG, t, 0.10);
-      w.filt3.frequency.setTargetAtTime(360 + 520 * k, t, 0.08);
-      w.g3.gain.setTargetAtTime(roughG, t, 0.10);
+      const ts = 1 - 0.55 * slow;   // 저속모드: 변조도 천천히
+      const lfo = 0.86 + 0.10 * Math.sin(t * 2.3 * ts) + 0.05 * Math.sin(t * 5.7 * ts + 1.1);
+      const lowF = (90 + 300 * k + 700 * k * k) * (1 - 0.12 * slow) * lfo;
+      const lowG = on ? (0.05 + 0.36 * Math.pow(k, 1.3)) * lfo * (1 + 0.35 * slow) : 0;
+      const midF = (260 + 520 * k) * lfo;
+      const midG = on ? (0.03 + 0.30 * Math.pow(k, 1.25)) * lfo * (1 + 0.28 * slow) : 0;
+      const hiF = (1200 + 3000 * k) * (0.94 + 0.06 * Math.sin(t * 3.1 * ts + 0.4));
+      const hiG = on ? 0.075 * Math.pow(k, 2.2) * (1 - 0.35 * slow) : 0;     // 거친 고역은 줄이고
+      const rumG = on ? (0.045 + 0.30 * Math.pow(k, 1.15)) * (1 + 0.45 * slow) : 0;  // 저역 럼블은 키운다
+      const whF = (520 + 720 * k) * (1 + 0.06 * Math.sin(t * 1.7 * ts));
+      const whG = on ? 0.035 * Math.pow(k, 2.6) : 0;
+      w.rum.f.frequency.setTargetAtTime(70 + 160 * k, t, 0.1); w.rum.g.gain.setTargetAtTime(rumG, t, 0.12);
+      w.low.f.frequency.setTargetAtTime(lowF, t, 0.09); w.low.g.gain.setTargetAtTime(lowG, t, 0.11);
+      w.mid.f.frequency.setTargetAtTime(midF, t, 0.09); w.mid.g.gain.setTargetAtTime(midG, t, 0.11);
+      w.hi.f.frequency.setTargetAtTime(hiF, t, 0.08); w.hi.g.gain.setTargetAtTime(hiG, t, 0.11);
+      w.res.f.frequency.setTargetAtTime(whF, t, 0.1); w.res.g.gain.setTargetAtTime(whG, t, 0.12);
     } catch (e) { S.errors++; }
   },
 
-  // ---- 회전/탭 우쉬 "휙!"
-  whoosh(strength, kind) {
+  // ---- 회전/탭 우쉬 "휙!" (slow=true면 소리도 길게 늘어짐)
+  whoosh(strength, kind, slow) {
     if (!this._ensure()) return;
     const ctx = this.ctx, t = ctx.currentTime + 0.005;
     const st = clamp(strength == null ? 0.6 : strength, 0.1, 1);
-    const dur = kind === 'tap' ? 0.16 : 0.24;
+    const base = kind === 'tap' ? 0.16 : 0.24;
+    const dur = base * (slow ? 1.55 : 1);
     try {
-      const src = ctx.createBufferSource(); src.buffer = this._noise.white;
+      const src = ctx.createBufferSource(); src.buffer = this._noise[Math.random() < 0.6 ? 'white' : 'pink'];
       const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.3;
       const g = ctx.createGain();
       const f0 = kind === 'tap' ? 900 : 520, f1 = kind === 'tap' ? 2600 : 2000, f2 = kind === 'tap' ? 1300 : 700;
@@ -179,9 +266,12 @@ export const AudioEngine = {
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(0.13 * st, t + dur * 0.22);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(f); f.connect(g); g.connect(this.bus);
+      src.connect(f); f.connect(g);
+      let out = g;
+      const p = this._pan((Math.random() * 2 - 1) * 0.35); if (p) { g.connect(p); out = p; }
+      out.connect(this.bus);
       src.start(t, Math.random() * 1.2, dur + 0.03); src.stop(t + dur + 0.05);
-      S.whooshes++; S.nodes += 4;
+      S.whooshes++; S.nodes += 5;
     } catch (e) { S.errors++; }
   },
 
@@ -198,7 +288,10 @@ export const AudioEngine = {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(pk, t + atk);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f); f.connect(g); g.connect(o.dest || this.bus);
+    src.connect(f); f.connect(g);
+    let out = g;
+    if (o.pan != null) { const p = this._pan(o.pan); if (p) { g.connect(p); out = p; } }
+    out.connect(o.dest || this.bus);
     const off = Math.random() * Math.max(0.01, 1.9 - dur);
     src.start(t, off, dur + 0.02); src.stop(t + dur + 0.05);
     S.nodes += 4;
@@ -216,24 +309,76 @@ export const AudioEngine = {
     osc.start(t); osc.stop(t + dur + 0.04);
     S.nodes += 2;
   },
+  // 수면 임팩트 트랜지언트 — 짧은 물막 파열(고역 클릭)
+  _impact(t, gain, f0, f1, dur) {
+    this._noiseBurst({ t, dur: dur || 0.05, type: 'white', ftype: 'highpass', f0: f0 || 2200, f1: f1 || 3800, q: 0.85, gain, attack: 0.0015 });
+    this._noiseBurst({ t: t + 0.002, dur: (dur || 0.05) * 0.9, type: 'white', ftype: 'bandpass', f0: (f0 || 2200) * 0.7, f1: (f1 || 3800) * 0.6, q: 1.2, gain: gain * 0.55, attack: 0.002 });
+  },
+  // 물속 캐비티 공진 "덩/푸옹" — 피치 하강 서브 + 둥근 공진음
+  _cavity(o) {
+    this._subThump({ t: o.t, f0: o.f0, f1: o.f1, dur: o.dur, gain: o.gain });
+    if (o.res) {
+      const ctx = this.ctx, t = o.t;
+      const osc = ctx.createOscillator(); osc.type = 'triangle';
+      osc.frequency.setValueAtTime(o.res, t);
+      osc.frequency.exponentialRampToValueAtTime(o.res * 0.55, t + o.dur * 0.9);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.resGain || 0.08), t + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.6;
+      osc.connect(lp); lp.connect(g); g.connect(this.bus);
+      osc.start(t); osc.stop(t + o.dur + 0.03);
+      S.nodes += 4;
+    }
+  },
+  // 물방울/물보라 스프레이 그레인 — 미세 밴드패스 버스트 N개가 시간차로 튀는 질감
+  _sprayGrains(o) {
+    const ctx = this.ctx, t0 = o.t, n = o.count | 0;
+    for (let i = 0; i < n; i++) {
+      const t = t0 + Math.pow(Math.random(), 1.6) * o.dur;
+      const dur = 0.012 + Math.random() * (o.maxDur || 0.055);
+      const f0 = o.fMin + Math.random() * (o.fMax - o.fMin);
+      const src = ctx.createBufferSource(); src.buffer = this._noise[Math.random() < 0.7 ? 'white' : 'pink'];
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = f0; f.Q.value = 1.0 + Math.random() * 2.6;
+      const g = ctx.createGain();
+      const pk = (o.gain || 0.06) * (0.35 + Math.random() * 0.9);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, pk), t + dur * 0.3);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f); f.connect(g);
+      let out = g;
+      const p = this._pan((Math.random() * 2 - 1) * (o.spread == null ? 0.7 : o.spread)); if (p) { g.connect(p); out = p; }
+      out.connect(this.bus);
+      const off = Math.random() * 1.8;
+      src.start(t, off, dur + 0.01); src.stop(t + dur + 0.02);
+      S.nodes += 5; this._grains++;
+    }
+  },
   _bubbleBlips(o) {
     const ctx = this.ctx, t0 = o.t;
     const n = o.count | 0;
     for (let i = 0; i < n; i++) {
-      const t = t0 + Math.pow(Math.random(), 1.4) * o.dur;
+      // 불규칙 간격: 앞쪽에 몰리고 뒤로 드문드문 — "보글보글"
+      const t = t0 + Math.pow(Math.random(), 1.35) * o.dur;
       const f0 = o.fMin + Math.random() * (o.fMax - o.fMin);
-      const dur = 0.035 + Math.random() * 0.06;
+      const dur = 0.03 + Math.random() * Math.random() * 0.08;
       const osc = ctx.createOscillator(); osc.type = 'sine';
       osc.frequency.setValueAtTime(f0, t);
-      osc.frequency.exponentialRampToValueAtTime(f0 * (1.35 + Math.random() * 0.5), t + dur);
+      osc.frequency.exponentialRampToValueAtTime(f0 * (1.35 + Math.random() * 0.65), t + dur);
       const g = ctx.createGain();
-      const pk = (o.gain || 0.06) * (0.5 + Math.random() * 0.8);
+      const pk = (o.gain || 0.06) * (0.45 + Math.random() * 0.8);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, pk), t + 0.006);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, pk), t + 0.005 + Math.random() * 0.006);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(g); g.connect(this.bus);
+      let out = osc;
+      if (o.lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; osc.connect(f); out = f; }
+      out.connect(g);
+      let outN = g;
+      const p = this._pan((Math.random() * 2 - 1) * 0.45); if (p) { g.connect(p); outN = p; }
+      outN.connect(this.bus);
       osc.start(t); osc.stop(t + dur + 0.02);
-      S.nodes += 2;
+      S.nodes += (o.lp ? 6 : 4);
     }
     S.bubbles++;
   },
@@ -251,10 +396,25 @@ export const AudioEngine = {
     if (o.lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; osc.connect(f); out = f; }
     out.connect(g); g.connect(this.bus);
     osc.start(t); osc.stop(t + dur + 0.05);
-    S.nodes += 2;
+    S.nodes += (o.lp ? 4 : 2);
+  },
+  // 부드러운 벨 (기본음 + 배음 2·3배 + 삼각파 몸통, 소프트 어택)
+  _bell(o) {
+    const ctx = this.ctx, t = o.t;
+    const parts = [[1.0, 1.0, 'sine'], [2.0, 0.32, 'sine'], [3.01, 0.12, 'sine'], [1.0, 0.32, 'triangle']];
+    for (const [mul, gk, type] of parts) {
+      const osc = ctx.createOscillator(); osc.type = type; osc.frequency.setValueAtTime(o.f0 * mul, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.gain * gk), t + (o.attack || 0.03) * (mul > 1 ? 0.7 : 1));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur * (mul > 2 ? 0.45 : (mul > 1 ? 0.65 : 1)));
+      osc.connect(g); g.connect(this.bus);
+      osc.start(t); osc.stop(t + o.dur + 0.05);
+      S.nodes += 2;
+    }
   },
 
-  // ---- 입수 스플래시 "풍덩!" 4단계 × 속도/높이 무게감
+  // ---- 입수 스플래시 "풍덩!" 4단계 × 속도/높이 무게감 (v3.1 리파인)
   splash(opts) {
     if (!this._ensure()) return;
     this.unlock();
@@ -265,77 +425,91 @@ export const AudioEngine = {
     const tall = clamp(speedK * 0.7 + heightK * 0.5, 0, 1);   // 10m ≈ 0.1 / 300m ≈ 0.5 / 850m = 1
     const power = clamp(0.35 + 0.65 * speedK, 0.35, 1);
     const ctx = this.ctx, t = ctx.currentTime + 0.008;
+    const slow = !!o.slow;
+    let grains = 0;
     try {
+      this._duckWet(Math.min(0.7, WET_OUT + 0.22), 0.6);   // 입수 순간 야외 리버브를 잠깐 더 크게
       if (tier === 'rip') {
-        // 1) 완벽한 수직 입수 — 날카롭고 작은 "쏙! 첨벙"
-        this._noiseBurst({ t: t, dur: 0.085, type: 'white', ftype: 'highpass', f0: 2400, f1: 4200, q: 0.8, gain: 0.30 * (0.7 + 0.3 * power), attack: 0.004 });
-        this._noiseBurst({ t: t + 0.015, dur: 0.20, type: 'white', ftype: 'bandpass', f0: 1500, f1: 520, q: 0.9, gain: 0.13 });
-        this._noiseBurst({ t: t + 0.03, dur: 0.42, type: 'pink', ftype: 'lowpass', f0: 520, f1: 180, q: 0.6, gain: 0.06 + 0.05 * tall });
-        this._subThump({ t: t + 0.01, f0: 115, f1: 58, dur: 0.11 + 0.06 * tall, gain: 0.07 + 0.13 * tall });
-        this._bubbleBlips({ t: t + 0.09, count: 9, fMin: 760, fMax: 1900, dur: 0.45, gain: 0.055 });
-        this._tone({ t: t + 0.02, f0: 1760, f1: 1320, dur: 0.08, gain: 0.04, type: 'sine' });
+        // 1) 완벽한 수직 입수 — 날카롭고 작은 "촥! 첨벙"
+        this._impact(t, 0.32 * (0.7 + 0.3 * power), 2600, 4600, 0.04);
+        this._noiseBurst({ t: t + 0.01, dur: 0.16, type: 'white', ftype: 'bandpass', f0: 1700, f1: 620, q: 0.9, gain: 0.15 });
+        this._cavity({ t: t + 0.008, f0: 120, f1: 62, dur: 0.14 + 0.06 * tall, gain: 0.07 + 0.12 * tall, res: 210, resGain: 0.035 + 0.03 * tall });
+        this._sprayGrains({ t: t + 0.02, count: 12, fMin: 1400, fMax: 4600, dur: 0.34, gain: 0.045, maxDur: 0.04 }); grains = 12;
+        this._noiseBurst({ t: t + 0.04, dur: 0.5, type: 'pink', ftype: 'lowpass', f0: 480, f1: 150, q: 0.55, gain: 0.05 + 0.04 * tall });
+        this._bubbleBlips({ t: t + 0.10, count: 8, fMin: 820, fMax: 2000, dur: 0.45, gain: 0.05 });
+        this._tone({ t: t + 0.02, f0: 1760, f1: 1320, dur: 0.09, gain: 0.032, type: 'sine' });
       } else if (tier === 'clean') {
         // 2) 깔끔한 입수 — 맑고 시원한 "첨벙~"
-        this._noiseBurst({ t: t, dur: 0.30, type: 'white', ftype: 'bandpass', f0: 2000, f1: 460, q: 0.75, gain: 0.32 });
-        this._noiseBurst({ t: t + 0.04, dur: 0.55 + 0.2 * tall, type: 'pink', ftype: 'lowpass', f0: 1000, f1: 220, q: 0.6, gain: 0.16 + 0.08 * tall });
-        this._subThump({ t: t, f0: 120, f1: 46, dur: 0.20 + 0.10 * tall, gain: 0.13 + 0.20 * tall });
-        this._bubbleBlips({ t: t + 0.10, count: 16, fMin: 520, fMax: 1350, dur: 0.8, gain: 0.055 });
+        this._impact(t, 0.30, 2200, 3800, 0.05);
+        this._noiseBurst({ t: t, dur: 0.30, type: 'white', ftype: 'bandpass', f0: 2000, f1: 480, q: 0.75, gain: 0.27 });
+        this._cavity({ t: t, f0: 118, f1: 50, dur: 0.24 + 0.10 * tall, gain: 0.14 + 0.20 * tall, res: 190, resGain: 0.05 + 0.03 * tall });
+        this._noiseBurst({ t: t + 0.035, dur: 0.6 + 0.15 * tall, type: 'pink', ftype: 'lowpass', f0: 1000, f1: 220, q: 0.6, gain: 0.15 + 0.08 * tall });
+        this._sprayGrains({ t: t + 0.03, count: 20, fMin: 900, fMax: 4200, dur: 0.55, gain: 0.05 }); grains = 20;
+        this._bubbleBlips({ t: t + 0.10, count: 14, fMin: 560, fMax: 1400, dur: 0.8, gain: 0.05 });
       } else if (tier === 'normal') {
         // 3) 보통 입수 — 묵직한 "풍덩!"
-        this._noiseBurst({ t: t, dur: 0.70, type: 'white', ftype: 'lowpass', f0: 2600, f1: 170, q: 0.7, gain: 0.42 });
-        this._noiseBurst({ t: t + 0.04, dur: 1.05 + 0.4 * tall, type: 'pink', ftype: 'lowpass', f0: 760, f1: 110, q: 0.6, gain: 0.26 + 0.12 * tall });
-        this._subThump({ t: t, f0: 96, f1: 36, dur: 0.32 + 0.16 * tall, gain: 0.26 + 0.28 * tall });
-        this._noiseBurst({ t: t + 0.12, dur: 0.85 + 0.5 * tall, type: 'pink', ftype: 'bandpass', f0: 640, f1: 240, q: 0.5, gain: 0.12 });
-        this._bubbleBlips({ t: t + 0.15, count: 22, fMin: 360, fMax: 1050, dur: 1.1, gain: 0.055 });
+        this._impact(t, 0.32, 2000, 3200, 0.055);
+        this._noiseBurst({ t: t, dur: 0.65, type: 'white', ftype: 'lowpass', f0: 2600, f1: 180, q: 0.7, gain: 0.35 });
+        this._cavity({ t: t, f0: 100, f1: 38, dur: 0.34 + 0.16 * tall, gain: 0.24 + 0.26 * tall, res: 165, resGain: 0.07 + 0.04 * tall });
+        this._noiseBurst({ t: t + 0.04, dur: 1.05 + 0.4 * tall, type: 'pink', ftype: 'lowpass', f0: 760, f1: 110, q: 0.6, gain: 0.24 + 0.12 * tall });
+        this._noiseBurst({ t: t + 0.05, dur: 1.2 + 0.5 * tall, type: 'brown', ftype: 'lowpass', f0: 150, f1: 55, q: 0.5, gain: 0.20 + 0.15 * tall });
+        this._sprayGrains({ t: t + 0.03, count: 28, fMin: 600, fMax: 3600, dur: 0.85, gain: 0.05 }); grains = 28;
+        this._noiseBurst({ t: t + 0.16, dur: 0.85 + 0.5 * tall, type: 'pink', ftype: 'bandpass', f0: 640, f1: 240, q: 0.5, gain: 0.11 });
+        this._bubbleBlips({ t: t + 0.15, count: 20, fMin: 360, fMax: 1050, dur: 1.1, gain: 0.05 });
       } else {
-        // 4) 배치기/대형 — "철푸덕!! 콰앙~" (표면 슬랩 + 서브베이스 붐 + 긴 물보라/잔향)
-        if (o.bellyflop || (o.diffDeg != null && o.diffDeg >= 40)) {
-          this._noiseBurst({ t: t, dur: 0.055, type: 'white', ftype: 'highpass', f0: 1500, f1: 2600, q: 0.9, gain: 0.62, attack: 0.003 });
-          this._noiseBurst({ t: t + 0.012, dur: 0.095, type: 'white', ftype: 'bandpass', f0: 2800, f1: 1100, q: 1.5, gain: 0.40, attack: 0.003 });
-        } else {
-          this._noiseBurst({ t: t, dur: 0.07, type: 'white', ftype: 'bandpass', f0: 2200, f1: 800, q: 1.2, gain: 0.30, attack: 0.004 });
-        }
-        this._subThump({ t: t + 0.006, f0: 104, f1: 26, dur: 0.62 + 0.28 * tall, gain: 0.44 + 0.26 * tall });
-        this._noiseBurst({ t: t + 0.02, dur: 1.15, type: 'white', ftype: 'lowpass', f0: 2900, f1: 140, q: 0.7, gain: 0.50 });
-        this._noiseBurst({ t: t + 0.08, dur: 1.7 + 0.9 * tall, type: 'pink', ftype: 'lowpass', f0: 820, f1: 85, q: 0.6, gain: 0.32 + 0.12 * tall });
-        this._noiseBurst({ t: t + 0.05, dur: 1.4 + 0.6 * tall, type: 'brown', ftype: 'lowpass', f0: 140, f1: 55, q: 0.5, gain: 0.34 + 0.2 * tall });
-        // 연달아 퍼지는 잔물결 (2차 물보라)
-        this._noiseBurst({ t: t + 0.24, dur: 0.55, type: 'pink', ftype: 'bandpass', f0: 900, f1: 320, q: 0.6, gain: 0.17 });
-        this._noiseBurst({ t: t + 0.46, dur: 0.65, type: 'pink', ftype: 'bandpass', f0: 760, f1: 280, q: 0.6, gain: 0.13 });
-        this._noiseBurst({ t: t + 0.72, dur: 0.70, type: 'pink', ftype: 'bandpass', f0: 620, f1: 240, q: 0.6, gain: 0.09 });
-        this._bubbleBlips({ t: t + 0.2, count: 34, fMin: 260, fMax: 900, dur: 1.5, gain: 0.06 });
+        // 4) 배치기/등치기 — "철푸덕!! 콰앙~" (수면 슬랩 + 저역 붐 + 풍성한 물보라 + 잔물결 + 짧은 코믹 톤)
+        this._impact(t, 0.46, 1900, 3200, 0.05);
+        this._noiseBurst({ t: t + 0.006, dur: 0.075, type: 'white', ftype: 'bandpass', f0: 2900, f1: 1250, q: 1.7, gain: 0.44, attack: 0.002 });
+        this._noiseBurst({ t: t + 0.042, dur: 0.11, type: 'white', ftype: 'bandpass', f0: 2000, f1: 700, q: 1.2, gain: 0.24, attack: 0.004 });
+        this._cavity({ t: t + 0.005, f0: 108, f1: 28, dur: 0.60 + 0.28 * tall, gain: 0.42 + 0.24 * tall, res: 150, resGain: 0.10 + 0.05 * tall });
+        this._noiseBurst({ t: t + 0.02, dur: 1.15, type: 'white', ftype: 'lowpass', f0: 2900, f1: 140, q: 0.7, gain: 0.44 });
+        this._noiseBurst({ t: t + 0.08, dur: 1.7 + 0.9 * tall, type: 'pink', ftype: 'lowpass', f0: 820, f1: 85, q: 0.6, gain: 0.30 + 0.12 * tall });
+        this._noiseBurst({ t: t + 0.05, dur: 1.4 + 0.6 * tall, type: 'brown', ftype: 'lowpass', f0: 140, f1: 55, q: 0.5, gain: 0.32 + 0.2 * tall });
+        this._sprayGrains({ t: t + 0.015, count: 35, fMin: 500, fMax: 4000, dur: 1.0, gain: 0.06 }); grains = 35;
+        this._noiseBurst({ t: t + 0.24, dur: 0.55, type: 'pink', ftype: 'bandpass', f0: 900, f1: 320, q: 0.6, gain: 0.16 });
+        this._noiseBurst({ t: t + 0.46, dur: 0.65, type: 'pink', ftype: 'bandpass', f0: 760, f1: 280, q: 0.6, gain: 0.12 });
+        this._noiseBurst({ t: t + 0.72, dur: 0.70, type: 'pink', ftype: 'bandpass', f0: 620, f1: 240, q: 0.6, gain: 0.085 });
+        this._bubbleBlips({ t: t + 0.20, count: 32, fMin: 260, fMax: 900, dur: 1.5, gain: 0.055 });
+        // 짧은 코믹 아픔 리액션 톤 (부드러운 하강)
+        this._tone({ t: t + 0.16, f0: 330, f1: 150, dur: 0.28, gain: 0.07, type: 'triangle', lp: 900, vib: 10, vibDepth: 10, attack: 0.03 });
       }
-      S.lastSplash = { tier, speedK: +speedK.toFixed(2), heightK: +heightK.toFixed(2), tall: +tall.toFixed(2), bellyflop: !!o.bellyflop, diffDeg: o.diffDeg, at: Date.now() };
+      S.lastSplash = { tier, speedK: +speedK.toFixed(2), heightK: +heightK.toFixed(2), tall: +tall.toFixed(2), bellyflop: !!o.bellyflop, backflop: !!o.backflop, diffDeg: o.diffDeg, grains, slow, at: Date.now() };
       S.splashes.push(S.lastSplash); if (S.splashes.length > 30) S.splashes.shift();
     } catch (e) { S.errors++; }
   },
 
-  // ---- 수중 전환 (마스터 로우패스 + 기포 루프)
+  // ---- 수중 전환 (마스터 로우패스 + 기포 루프 + 깊은 럼블 + 리버브 웻 감소)
   underwater(on) {
     if (!this._ensure()) return;
     S.underOn = !!on;
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     try {
-      const f = on ? 430 : 18000;
+      const f = on ? 420 : 18000;
       this.muffle.frequency.cancelScheduledValues(t);
       this.muffle.frequency.setTargetAtTime(f, t, on ? 0.06 : 0.16);
+      this._wetTo(on ? WET_UNDER : WET_OUT, t, on ? 0.08 : 0.2);
       if (this.wbub) {
         this.wbub.g.gain.cancelScheduledValues(t);
         this.wbub.g.gain.setTargetAtTime(on ? 0.085 : 0, t, on ? 0.12 : 0.2);
         this.wbub.filt.frequency.setTargetAtTime(on ? 360 : 300, t, 0.2);
       }
+      if (this.rumble) {
+        this.rumble.g.gain.cancelScheduledValues(t);
+        this.rumble.g.gain.setTargetAtTime(on ? 0.17 : 0, t, on ? 0.15 : 0.25);
+        this.rumble.filt.frequency.setTargetAtTime(on ? 110 : 80, t, 0.2);
+      }
     } catch (e) { S.errors++; }
   },
 
-  // ---- 수중 기포 "보글보글"
+  // ---- 수중 기포 "보글보글" (동글동글·불규칙)
   bubbles(dur) {
     if (!this._ensure()) return;
     const d = dur == null ? 1.5 : dur;
     try {
       const t = this.ctx.currentTime + 0.02;
       const n = Math.max(4, Math.round(16 * d));
-      this._bubbleBlips({ t, count: n, fMin: 300, fMax: 980, dur: d, gain: 0.055 });
+      this._bubbleBlips({ t, count: n, fMin: 280, fMax: 920, dur: d, gain: 0.06, lp: 1100 });
     } catch (e) { S.errors++; }
   },
 
@@ -344,51 +518,66 @@ export const AudioEngine = {
     if (!this._ensure()) return;
     const t = this.ctx.currentTime + 0.01;
     try {
-      this._noiseBurst({ t, dur: 0.20, type: 'white', ftype: 'bandpass', f0: 1300, f1: 800, q: 0.8, gain: 0.16 });
-      this._noiseBurst({ t: t + 0.02, dur: 0.32, type: 'pink', ftype: 'lowpass', f0: 600, f1: 200, q: 0.6, gain: 0.08 });
-      this._bubbleBlips({ t: t + 0.05, count: 4, fMin: 700, fMax: 1300, dur: 0.25, gain: 0.04 });
+      this._impact(t, 0.10, 1400, 2600, 0.03);
+      this._noiseBurst({ t, dur: 0.22, type: 'white', ftype: 'bandpass', f0: 1300, f1: 780, q: 0.8, gain: 0.13 });
+      this._noiseBurst({ t: t + 0.02, dur: 0.36, type: 'pink', ftype: 'lowpass', f0: 600, f1: 190, q: 0.6, gain: 0.07 });
+      this._sprayGrains({ t: t + 0.02, count: 6, fMin: 900, fMax: 3200, dur: 0.3, gain: 0.03, maxDur: 0.035 });
+      this._bubbleBlips({ t: t + 0.05, count: 4, fMin: 680, fMax: 1250, dur: 0.28, gain: 0.04 });
       S.surfaces++;
     } catch (e) { S.errors++; }
   },
 
-  // ---- 결과 사운드: 완벽/좋음 = 밝은 코드 차임 · 아픔/배치기 = 코믹한 하강 톤/쿵
+  // ---- 결과 사운드: 완벽/좋음 = 따뜻한 벨/패드 아르페지오 · 배치기/아픔 = 부드러운 저역 퍼커시브 + 짧은 하강
   result(mood, isRip, bellyflop) {
     if (!this._ensure()) return;
-    const t = this.ctx.currentTime + 0.01;
+    const ctx = this.ctx, t = ctx.currentTime + 0.02;
     try {
+      this._duckWet(Math.min(0.68, WET_OUT + 0.2), 1.2);
       if (mood === 'happy') {
-        const notes = isRip ? [523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 783.99];
-        for (let i = 0; i < notes.length; i++) {
-          const tt = t + i * 0.085;
-          this._tone({ t: tt, f0: notes[i], dur: 0.65, gain: 0.085, type: 'triangle' });
-          this._tone({ t: tt, f0: notes[i] * 2, dur: 0.35, gain: 0.03, type: 'sine' });
+        const seq = isRip ? [523.25, 659.25, 783.99, 987.77, 1318.5] : [523.25, 659.25, 783.99];
+        for (const pf of [130.81, 392.0, 523.25]) this._tone({ t, f0: pf, dur: 1.6, gain: 0.026, type: 'sine', attack: 0.2, lp: 1400 });
+        for (let i = 0; i < seq.length; i++) {
+          const tt = t + 0.05 + i * 0.11;
+          this._bell({ t: tt, f0: seq[i], dur: 1.05, gain: 0.072 });
+          this._tone({ t: tt, f0: seq[i] * 2, dur: 0.5, gain: 0.02, type: 'sine', attack: 0.02 });
         }
-        if (isRip) this._tone({ t: t + 0.38, f0: 1568, dur: 0.5, gain: 0.05, type: 'sine' });
+        if (isRip) this._bell({ t: t + 0.62, f0: 1568.0, dur: 1.3, gain: 0.048 });
       } else if (mood === 'ok') {
-        this._tone({ t: t, f0: 440, dur: 0.24, gain: 0.075, type: 'sine' });
-        this._tone({ t: t + 0.16, f0: 554.37, dur: 0.34, gain: 0.07, type: 'sine' });
+        this._bell({ t, f0: 440, dur: 0.7, gain: 0.06 });
+        this._bell({ t: t + 0.17, f0: 554.37, dur: 0.8, gain: 0.055 });
       } else {
-        // 코믹한 하강 "우와아앙~" + 쿵
-        this._tone({ t: t, f0: bellyflop ? 360 : 300, f1: bellyflop ? 96 : 120, dur: bellyflop ? 0.5 : 0.38, gain: 0.12, type: 'sawtooth', lp: 900, vib: 9, vibDepth: 14 });
-        this._tone({ t: t + 0.02, f0: 180, f1: 70, dur: 0.4, gain: 0.06, type: 'triangle' });
-        this._subThump({ t: t + 0.42, f0: 130, f1: 42, dur: 0.26, gain: bellyflop ? 0.24 : 0.16 });
-        if (bellyflop) this._tone({ t: t + 0.46, f0: 240, f1: 80, dur: 0.3, gain: 0.07, type: 'square', lp: 700 });
+        this._subThump({ t: t + 0.02, f0: 120, f1: 46, dur: 0.32, gain: bellyflop ? 0.20 : 0.14 });
+        this._tone({ t, f0: bellyflop ? 300 : 260, f1: bellyflop ? 118 : 130, dur: bellyflop ? 0.42 : 0.34, gain: 0.085, type: 'triangle', lp: 780, vib: 8, vibDepth: 10, attack: 0.03 });
+        this._tone({ t: t + 0.02, f0: 150, f1: 72, dur: 0.36, gain: 0.05, type: 'sine', attack: 0.02 });
       }
       S.results++;
     } catch (e) { S.errors++; }
   },
 
   // ---- 검증/디버그용
-  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn }; },
+  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn }; },
   info() {
     let windGain = 0, windFreq = 0, masterGain = 0, muffleFreq = 0, ctxState = 'none';
+    let wetGain = 0, dryGain = 0, revSend = 0, irLen = 0, hasConv = false, convolverBuf = false;
+    let layers = null;
     try {
       if (this.ctx && this.wind) {
-        windGain = +this.wind.g.gain.value.toFixed(4); windFreq = +this.wind.filt.frequency.value.toFixed(1);
+        windGain = +this.wind.low.g.gain.value.toFixed(4); windFreq = +this.wind.low.f.frequency.value.toFixed(1);
         masterGain = +this.master.gain.value.toFixed(3); muffleFreq = +this.muffle.frequency.value.toFixed(1);
         ctxState = this.ctx.state;
+        wetGain = +this.wetGain.gain.value.toFixed(3); dryGain = +this.dryGain.gain.value.toFixed(3);
+        revSend = +this.revSend.gain.value.toFixed(3);
+        hasConv = !!this.convolver; convolverBuf = !!(this.convolver && this.convolver.buffer);
+        irLen = this.irBuf ? +this.irBuf.duration.toFixed(2) : 0;
+        layers = {
+          rumble: +this.wind.rum.g.gain.value.toFixed(4), low: +this.wind.low.g.gain.value.toFixed(4),
+          mid: +this.wind.mid.g.gain.value.toFixed(4), hi: +this.wind.hi.g.gain.value.toFixed(4), res: +this.wind.res.g.gain.value.toFixed(4),
+          lowF: +this.wind.low.f.frequency.value.toFixed(1), resF: +this.wind.res.f.frequency.value.toFixed(1),
+          panLow: +this.wind.low.p.pan.value.toFixed(3), panMid: +this.wind.mid.p.pan.value.toFixed(3), panHi: +this.wind.hi.p.pan.value.toFixed(3)
+        };
       }
     } catch (e) {}
-    return { ready: this.ready, ctxState, muted: this.muted, unlocked: this.unlocked, windGain, windFreq, masterGain, muffleFreq, stats: this.stats() };
+    return { ready: this.ready, ctxState, muted: this.muted, unlocked: this.unlocked, windGain, windFreq, masterGain, muffleFreq,
+      reverb: { hasConv, convolverBuf, irLen, wetGain, dryGain, revSend }, slowK: this._slowK, layers, stats: this.stats() };
   }
 };

@@ -1,6 +1,7 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — main.js
+   스카이스크래퍼 다이빙 v3.1 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
+   (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    ============================================================================ */
 import { TAU, clamp, lerp, damp, smoothstep, P } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
@@ -10,12 +11,12 @@ import {
   makeEnvCanvas, getEnvTex, setEnvZone, buildLandmarks, updateLandmarks, landmarkInfo, buildWorld,
   buildEffects, updateAtmosphere3, landmarkMesh, box, clearGroup
 } from './world.js';
-import { buildDiver, poseDiver, updateDiver3, setDiverMood, FACE } from './diver.js';
+import { buildDiver, poseDiver, updateDiver3, setDiverMood, FACE, getSpineBend } from './diver.js';
 import {
   initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
   updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
 } from './vfx.js';
-import { game, SPLASH, resetGame, startDive, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText } from './physics.js';
+import { game, SPLASH, resetGame, startDive, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT } from './physics.js';
 import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
   gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
@@ -76,6 +77,19 @@ function fail3D(reason) {
   W3D.ok = false; W3D.reason = reason || '';
   if (UI.fallback) { UI.fallback.classList.remove('hidden'); if (UI.fallbackWhy) UI.fallbackWhy.textContent = reason || ''; }
 }
+
+// ------------------------------------------------------------------ 저속모드 버튼 UI (v3.1: 기본 ON)
+function syncSlowUI() {
+  if (!UI.btnSlow) return;
+  const on = !!game.slowMotion;
+  const txt = document.getElementById('slow-text');
+  if (txt) txt.textContent = on ? '저속모드' : '정상 속도';
+  UI.btnSlow.classList.toggle('on', on);
+  UI.btnSlow.classList.toggle('slow-on', on);
+  UI.btnSlow.setAttribute('aria-pressed', on ? 'true' : 'false');
+  UI.btnSlow.title = on ? '저속모드 켜짐 (슬로우모션) — 누르면 정상 속도' : '정상 속도 — 누르면 저속모드';
+}
+HOOKS.syncSlowUI = syncSlowUI;
 
 // ------------------------------------------------------------------ 사운드 버튼 UI
 function syncSoundUI(muted) {
@@ -213,10 +227,12 @@ function resize() { resize3D(); }
 // ------------------------------------------------------------------ 훅 연결
 HOOKS.setDiverMood = setDiverMood;
 HOOKS.clearSplash3 = clearSplash3;
+HOOKS.getSpineBend = getSpineBend;   // v3.1: TUCK 허리 굽힘 보정 (골반→머리 벡터 기준 입수각 판정)
 HOOKS.onReset = (full) => {
   resetAirCut();
   AudioEngine.stopWind();
   if (full) AudioEngine.underwater(false);
+  syncSlowUI();
 };
 HOOKS.onReset3D = (H) => {
   buildWorld(H, false);
@@ -244,7 +260,7 @@ HOOKS.onSurface = () => {
   }
 };
 HOOKS.audioDiveStart = () => { AudioEngine.unlock(); AudioEngine.startWind(); };
-HOOKS.audioWhoosh = (k, kind) => { AudioEngine.whoosh(k, kind); };
+HOOKS.audioWhoosh = (k, kind) => { AudioEngine.whoosh(k, kind, game.slowMotion); };
 HOOKS.audioSplash = (opts) => { AudioEngine.splash(opts); };
 HOOKS.audioUnderwater = (on) => { AudioEngine.underwater(on); };
 HOOKS.audioBubbles = (d) => { AudioEngine.bubbles(d); };
@@ -409,8 +425,7 @@ function bindInputs() {
 
   UI.btnSlow.addEventListener('click', () => {
     game.slowMotion = !game.slowMotion;
-    UI.btnSlow.innerHTML = game.slowMotion ? "🐢 ON" : "🐢 OFF";
-    UI.btnSlow.classList.toggle('on', game.slowMotion);
+    syncSlowUI();
   });
 
   UI.btnCam.addEventListener('click', () => {
@@ -436,10 +451,10 @@ function frame(now) {
   if (HOLD_RENDER) { if (W3D.ok) render3D(0); return; }   // v3.0 검증용: 시뮬레이션 정지 상태를 rAF로 계속 표시
   if (!PAUSE_RENDER) updateSlowSplash(rawDt);   // 자동 입수 슬로우모션
   if (!PAUSE_RENDER) update(rawDt);             // 물리 (프레임당 timeScale)
-  // 사운드: 낙하 바람 실시간 (속도 연동)
+  // 사운드: 낙하 바람 실시간 (속도 연동 · v3.1 저속모드에선 묵직하게 감속)
   try {
     const spd = Math.abs(game.diver.vy);
-    AudioEngine.updateWind(clamp((spd - 6) / 100, 0, 1), rawDt, game.state === 'diving');
+    AudioEngine.updateWind(clamp((spd - 6) / 100, 0, 1), rawDt, game.state === 'diving', game.slowMotion ? 1 : 0);
   } catch (e) {}
   if (W3D.ok && !PAUSE_RENDER) render3D(rawDt);
 }
@@ -451,13 +466,14 @@ function init() {
   initSoundButton();
   bindInputs();
   resetGame(false);
+  syncSlowUI();
   lastNow = performance.now();
   requestAnimationFrame(frame);
 }
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v3.0',
+  version: 'v3.1',
   get game() { return game; }, P,
   GFX,
   gfx: {
@@ -501,10 +517,17 @@ window.__sky = {
     badge: !!(UI.slowBadge && UI.slowBadge.classList.contains('show'))
   }),
   get splashSlowActive() { return SPLASH.active; },
+  splashState: SPLASH,
   landmarks: landmarkInfo,
   freeCam: (p, l) => { game.cameraMode = 'fixed'; CAM.freeze = { x: p[0], y: p[1], z: p[2], lx: l[0], ly: l[1], lz: l[2] }; },
   autoCam: () => { game.cameraMode = 'auto'; CAM.freeze = null; CAM.init = false; },
   rot: () => ({ pose: +game.diver.poseFactor.toFixed(3), angMom: +game.diver.angularMom.toFixed(3), angVel: +game.diver.angularVel.toFixed(4), angle: +game.diver.angle.toFixed(3), holdT: +(game.diver.holdT || 0).toFixed(1), taps: game.diver.taps || 0, tapPulse: +(game.diver.tapPulse || 0).toFixed(1), timeScale: +game.timeScale.toFixed(3) }),
+  // v3.1 입수각 판정 검증 핸들 (순수 함수 + 실시간 상태)
+  evalEntry: (deg) => { const E = evaluateEntry(deg * Math.PI / 180); return { deg, errDeg: +E.errDeg.toFixed(2), tiltDeg: +E.tiltDeg.toFixed(2), headFirst: E.headFirst, feetFirst: E.feetFirst, flat: E.flat, bellyFlop: E.bellyFlop, backFlop: E.backFlop, score: +E.score.toFixed(2), headScore: +E.headScore.toFixed(2), tierScore: +E.tierScore.toFixed(2), flopType: E.flopType }; },
+  bodyLowY: (deg) => +bodyLowY(deg * Math.PI / 180).toFixed(3),
+  spineBend: () => +(getSpineBend() * 180 / Math.PI).toFixed(2),
+  angleInfo: () => ({ angle: game.diver.angle, deg: +(game.diver.angle * 180 / Math.PI).toFixed(1), entry: game.entry, flatDeg: ENTRY_FLAT_DEG, bodyExt: BODY_EXT }),
+  slow: () => ({ slowMotion: game.slowMotion, timeScale: +game.timeScale.toFixed(3), text: (document.getElementById('slow-text') || {}).textContent, on: !!(UI.btnSlow && UI.btnSlow.classList.contains('on')) }),
   pauseRender: (b) => { PAUSE_RENDER = !!b; },
   hold: (b) => { HOLD_RENDER = !!b; },
   audio: {
@@ -515,7 +538,7 @@ window.__sky = {
     isMuted: () => AudioEngine.isMuted(),
     startWind: () => AudioEngine.startWind(),
     stopWind: () => AudioEngine.stopWind(),
-    wind: (k) => { AudioEngine.startWind(); AudioEngine.updateWind(k, 0.016, true); },
+    wind: (k, slowK) => { AudioEngine.startWind(); AudioEngine.updateWind(k, 0.016, true, slowK || 0); },
     whoosh: (s, kind) => AudioEngine.whoosh(s == null ? 0.7 : s, kind || 'tap'),
     splash: (opts) => AudioEngine.splash(opts),
     bubbles: (d) => AudioEngine.bubbles(d == null ? 1.5 : d),

@@ -1,16 +1,16 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — physics.js
+   스카이스크래퍼 다이빙 v3.1 — physics.js
    낙하·회전(꾹 누름/떼기/탭탭)·수중 감속·부상 상태 머신·점수·등급·입수 슬로우모션
-   (v1 원본 물리 공식·점수 100% 보존)
+   + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 
 // ------------------------------------------------------------------ Game State (원본 + 3D 보조 필드)
 export let game = {
   state: 'ready', // ready, diving, finished
   timeScale: 1.0,
-  slowMotion: false,
+  slowMotion: SLOW.defaultOn,   // v3.1: 저속모드 기본 ON
   cameraMode: 'auto',
 
   cam: { x: 0, y: 0, targetX: 0, targetY: 0 },
@@ -154,12 +154,14 @@ export function startDive() {
 }
 
 export function update(rawDt) {
-  // 자동 입수 슬로우모션과 사용자 슬로우 모드가 겹쳐도 충돌 없이 Math.min
-  const userScale = game.slowMotion ? 0.2 : 1.0;
-  const splashScale = SPLASH.active ? SPLASH.rate : 1.0;
+  // 자동 입수 슬로우모션과 사용자 저속모드가 겹쳐도 충돌 없이 Math.min
+  const userScale = game.slowMotion ? SLOW.scale : 1.0;
+  const splashRate = SLOW.splashRate * (game.slowMotion ? SLOW.splashScale : 1.0);
+  const splashScale = SPLASH.active ? splashRate : 1.0;
   const targetScale = Math.min(userScale, splashScale);
   game.timeScale = damp(game.timeScale, targetScale, 9, rawDt || 0.01667);
   const dt = game.timeScale;
+  const rawF = (rawDt || 0.01667) * 60;   // 실시간 프레임 환산 (탭/꾹 판정은 저속모드에서도 실시간 기준)
 
   if (game.state === 'diving') {
     game.diveClock += dt;
@@ -172,7 +174,7 @@ export function update(rawDt) {
         dv.holdT = 0; dv.wasTouch = true;
         if (HOOKS.audioWhoosh) HOOKS.audioWhoosh(0.42, 'hold');
       }
-      dv.holdT += dt;
+      dv.holdT += rawF;
     } else {
       if (dv.wasTouch) {
         if (dv.holdT <= P.tapWindow) {   // 짧은 탭(≈200ms 이내): 작은 회전 킥 + 부드러운 감속
@@ -204,9 +206,9 @@ export function update(rawDt) {
 
     game.diver.vy += P.gravity * dt;
 
-    // 공기 저항 (속도가 빠를수록 저항 커짐) - 종단 속도 구현
-    game.diver.vx *= P.airFrictionH;
-    game.diver.vy *= P.airFrictionV;
+    // 공기 저항 (dt 스케일 — 저속모드에서도 궤적·종단속도가 정상 모드와 같도록 '진짜 시간 확대')
+    game.diver.vx *= Math.pow(P.airFrictionH, dt);
+    game.diver.vy *= Math.pow(P.airFrictionV, dt);
 
     game.diver.x += game.diver.vx * dt;
     game.diver.y += game.diver.vy * dt;
@@ -216,9 +218,10 @@ export function update(rawDt) {
       game.trail.push({ x: game.diver.x, y: game.diver.y });
     }
 
-    // 수면 위 3.5~5m(속도 연동) 감지 → 자동 입수 슬로우모션 스플래시
+    // 수면 첫 접촉(리딩 엣지: 머리 끝/발 끝/몸통) 감지 → 자동 입수 슬로우모션 스플래시
+    const leadPx = -bodyLowY(game.diver.angle) * P.meterScale;   // 펠비스보다 아래로 앞서 나온 거리(px)
     if (SPLASH.armed) {
-      const altM = (game.waterLevel - game.diver.y) / P.meterScale;
+      const altM = (game.waterLevel - (game.diver.y + leadPx)) / P.meterScale;
       const spdK2 = clamp((Math.abs(game.diver.vy) - 8) / 100, 0, 1);
       const trigM = 3.5 + spdK2 * 1.5;
       if (game.diver.vy > 0 && altM <= trigM) {
@@ -226,7 +229,7 @@ export function update(rawDt) {
         SPLASH.slowest = 1; SPLASH.triggerCount++;
       }
     }
-    if (game.diver.y > game.waterLevel) {
+    if (game.diver.y + leadPx > game.waterLevel) {
       handleEntry();
     }
 
@@ -236,13 +239,14 @@ export function update(rawDt) {
     // --- 리얼한 수중 물리 ---
     game.finishT += (rawDt || 0.01667);
     if (!game.surfacing) {
-      game.diver.vx *= 0.9;
+      // v3.1: 수중 항력도 dt 스케일 — 저속모드에서도 같은 깊이·같은 궤적으로 가라앉는다
+      game.diver.vx *= Math.pow(0.9, dt);
       let drag = (game.diver.vy > 0) ? P.waterEntryDrag : P.waterDragBase;
-      game.diver.vy *= drag;
+      game.diver.vy *= Math.pow(drag, dt);
       game.diver.vy -= P.buoyancy * dt; // 부력은 항상 위로 작용
       game.diver.x += game.diver.vx * dt;
       game.diver.y += game.diver.vy * dt;
-      game.diver.angularVel *= 0.8;
+      game.diver.angularVel *= Math.pow(0.8, dt);
       game.diver.angle += game.diver.angularVel * dt;
       // 최대 수심 체크 + v3.0 수영장 바닥 충돌 (수영장 깊이 13m)
       let currentDepth = (game.diver.y - game.waterLevel) / P.meterScale;
@@ -284,12 +288,57 @@ export function update(rawDt) {
   updateHUDText();
 }
 
-// 입수 스플래시 등급 (v3.0 사운드 4단계와 동일 기준)
+// 입수 스플래시 등급 (사운드 4단계와 동일 기준)
 export function splashTier(rawScore, deg) {
   if (rawScore >= 9.0) return 'rip';
   if (rawScore >= 7.0) return 'clean';
   if (rawScore >= 5.0) return 'normal';
   return 'belly';
+}
+
+// ------------------------------------------------------------------ v3.1 입수각 판정 (실측 검증·전면 수정)
+// 메시 기준: 다이버 로컬 +Y(골반→머리)는 월드에서 h=(sin a, cos a), 로컬 +X(배/얼굴 정면)는 f=(cos a, -sin a).
+//   a=0°    머리 위·정면 오른쪽 (수직, 발부터)
+//   a=90°   머리 오른쪽·배 아래 (수평 → 배치기)
+//   a=180°  머리 아래·정면 왼쪽 (머리부터 수직 = 오차 0°)
+//   a=270°  머리 왼쪽·배 위 (수평 → 등치기)
+// v3.0의 |(a mod π) - π/2| 식은 90° 어긋나 수평 입수에 10점, 머리부터 수직 입수에 0점을 주는 버그였다.
+// v3.1은 sin/cos로 주기 처리(여러 바퀴·음수 각도 무관)하고, 머리와 발을 구분한다.
+export const ENTRY_FLAT_DEG = 40;   // 수직선에서 40° 넘게 누우면 배치기/등치기
+
+export function evaluateEntry(a) {
+  const hy = Math.cos(a);                 // 척추(골반→머리)의 위쪽 성분
+  const fy = -Math.sin(a);                // 정면(배/얼굴)의 위쪽 성분
+  const errRad = Math.acos(clamp(-hy, -1, 1));        // '머리→아래'(0,-1)와 척추 사이 각 0..π
+  const tiltRad = Math.acos(clamp(Math.abs(hy), 0, 1)); // 수직선과의 기울기 0..π/2 (0=수직, 90=수평)
+  const errDeg = errRad * 180 / Math.PI;
+  const tiltDeg = tiltRad * 180 / Math.PI;
+  const headFirst = hy < 0;               // 머리가 골반보다 아래 (머리부터 입수)
+  const feetFirstRaw = hy > 0;            // 발이 아래
+  const flat = tiltDeg >= ENTRY_FLAT_DEG; // 수면과 40° 이내로 누움
+  const bellyFlop = flat && fy < 0;       // 배·얼굴이 아래 → 배치기
+  const backFlop = flat && fy >= 0;       // 등이 아래 → 등치기
+  const headScore = Math.max(0, 10 - errRad * 10);   // 머리부터 수직 0°=10.0, 45°=2.15, 90°=0
+  const tidyFeet = feetFirstRaw && !flat;            // 발부터 오차 130~180°, 깔끔하게 수직
+  const feetScore = tidyFeet ? Math.max(1.0, (10 - tiltRad * 10) * 0.3) : 1.0; // 발부터는 최대 3.0점
+  let score;
+  if (headFirst) score = headScore;
+  else if (tidyFeet) score = feetScore;
+  else score = 1.0;                                  // 배치기·등치기·기울어진 발입수 바닥점
+  if (score < 1.0) score = 1.0;                      // 표시 점수는 최소 1.0 (기존 규칙 유지)
+  // 사운드 등급용 점수: 머리부터=점수 그대로, 발부터 깔끔=clean까지, 누운 입수=배치기
+  const tierScore = headFirst ? headScore : (tidyFeet ? Math.min(8.5, 10 - tiltRad * 10) : 0);
+  return {
+    errDeg, tiltDeg, headFirst, feetFirst: tidyFeet, feetFirstRaw, flat, bellyFlop, backFlop,
+    headScore, score, tierScore, flopType: flat ? (bellyFlop ? 'belly' : 'back') : null
+  };
+}
+
+// 다이버 몸 끝(머리 끝·발 끝·몸통 반지름) — 수면 첫 접촉(리딩 엣지) 판정용 (m, 골반 기준 월드 y 오프셋)
+export const BODY_EXT = { head: 0.84, foot: 1.12, radius: 0.19 };
+export function bodyLowY(a) {
+  const hy = Math.cos(a);
+  return Math.min(hy * BODY_EXT.head, -hy * BODY_EXT.foot, -BODY_EXT.radius);
 }
 
 export function handleEntry() {
@@ -298,52 +347,56 @@ export function handleEntry() {
   UI.actionArea.classList.add('hidden');
   UI.depthContainer.classList.remove('hidden'); // 수심 게이지 표시
 
-  game.diver.y = game.waterLevel + 10;
+  // v3.1: 리딩 엣지(머리 끝/발 끝/몸통)가 실제로 물에 닿은 순간을 입수 시점으로 삼는다.
+  // (v3.0은 골반이 수면을 지날 때 판정 → 머리부터 수직 입수 시 머리·상체가 이미 잠긴 뒤 스플래시가 났다)
+  const lowY = bodyLowY(game.diver.angle);
+  game.diver.y = game.waterLevel - lowY * P.meterScale + 5;   // 리딩 엣지를 수면 아래 0.25m에
 
-  let normAngle = Math.abs(game.diver.angle % Math.PI);
-  let diff = Math.abs(normAngle - (Math.PI / 2));
-  let rawScore = Math.max(0, 10 - (diff * 10));
-  let score = rawScore;
-  let deg = Math.round(diff * 180 / Math.PI);
+  // v3.1: 웅크리기(TUCK/PIKE)로 허리가 굽은 만큼 골반→머리(척추) 벡터 기준으로 각도를 보정해 판정
+  const spineBend = HOOKS.getSpineBend ? HOOKS.getSpineBend() : 0;
+  const E = evaluateEntry(game.diver.angle - spineBend);
+  const deg = Math.round(E.errDeg);
+  const rawScore = E.headFirst ? E.headScore : 0;   // happy/ok/hurt 문턱은 머리부터 입수 점수 기준
+  const score = E.score;
+  const isRipEntry = E.headFirst && rawScore > 8.5;
 
-  let isRipEntry = score > 8.5;
-  let comment = "";
-  let splashSize = 0;
-
-  if (isRipEntry) {
-    comment = "Perfect Entry! 🏆";
-    splashSize = 20;
-    createWorthingtonJet(game.diver.x, game.waterLevel);
-  } else if (score > 5) {
-    comment = "Nice Dive!";
-    splashSize = 60;
+  let comment = "", splashSize = 0, mood, reaction, badge;
+  if (E.headFirst && rawScore >= 8.0) {
+    mood = 'happy'; splashSize = isRipEntry ? 20 : 55;
+    comment = isRipEntry ? "Perfect Entry! 🏆" : "Nice Dive!";
+    reaction = isRipEntry ? '완벽한 입수! 🏆' : '깔끔한 입수! 😄'; badge = '😄';
+  } else if (E.headFirst && rawScore >= 5.0) {
+    mood = 'ok'; splashSize = 60; comment = "Nice Dive!"; reaction = '그럭저럭 무사 입수 😅'; badge = '😅';
+  } else if (E.feetFirst) {
+    mood = 'ok'; splashSize = 42; comment = "Feet First! 🙃"; reaction = '발부터 입수! 🙃'; badge = '🙃';
+  } else if (E.flat && E.backFlop) {
+    mood = 'hurt'; splashSize = 140; comment = "HUGE SPLASH! 🌊"; reaction = '등치기!! 😫 텀벙~'; badge = '😫';
+  } else if (E.flat && E.bellyFlop) {
+    mood = 'hurt'; splashSize = 150; comment = "HUGE SPLASH! 🌊"; reaction = '배치기!! 😫 철푸덕~'; badge = '😫';
   } else {
-    comment = "HUGE SPLASH! 🌊";
-    splashSize = 150;
-    score = Math.max(score, 1.0);
+    mood = 'hurt'; splashSize = 110; comment = "HUGE SPLASH! 🌊"; reaction = '아야야… 물이 아파 😖'; badge = '😖';
   }
+  if (isRipEntry) createWorthingtonJet(game.diver.x, game.waterLevel);
 
-  // 입수 결과 → 3단계 표정 + 배치기 리액션
-  const mood = rawScore >= 8.0 ? 'happy' : (rawScore >= 5.0 ? 'ok' : 'hurt');
-  const bellyflop = mood === 'hurt' && deg >= 40;      // 수평에 가깝게 떨어져 배/등으로 찍음
-  let reaction, badge;
-  if (mood === 'happy') { reaction = isRipEntry ? '완벽한 입수! 🏆' : '깔끔한 입수! 😄'; badge = '😄'; }
-  else if (mood === 'ok') { reaction = '그럭저럭 무사 입수 😅'; badge = '😅'; }
-  else if (bellyflop) { reaction = '배치기!! 😫 철푸덕~'; badge = '😫'; }
-  else { reaction = '아야야… 물이 아파 😖'; badge = '😖'; }
-  game.entry = { score: rawScore, scoreShown: score, diffDeg: deg, isRipEntry, mood, bellyflop, reaction, badge };
+  // 입수 결과 → 3단계 표정 + 배치기/등치기 손자국(배=앞, 등=뒤)
+  const bellyflop = E.flat && E.bellyFlop;
+  game.entry = {
+    score: rawScore, scoreShown: score, diffDeg: deg, tiltDeg: Math.round(E.tiltDeg), spineBendDeg: +(spineBend * 180 / Math.PI).toFixed(1),
+    isRipEntry, mood, bellyflop, backflop: E.flat && E.backFlop, flat: E.flat, feetFirst: E.feetFirst, reaction, badge
+  };
   const entryRef = game.entry;
-  if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, bellyflop);
+  if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType);
 
   createSplash(game.diver.x, game.waterLevel, splashSize, isRipEntry);
   createBubbles(game.diver.x, game.waterLevel, 50); // 거품 많이
 
   if (W3D.ok && HOOKS.onEntry3D) HOOKS.onEntry3D(splashSize, isRipEntry);
 
-  // v3.0 사운드: 입수 스플래시 4단계 (점수·오차·속도·높이 연동)
+  // v3.1 사운드: 입수 스플래시 4단계 (점수·오차·속도·높이·저속모드 연동)
   const speedK = clamp((Math.abs(game.diver.vy) - 8) / 100, 0, 1);
   const heightK = clamp(game.totalHeightMeters / 850, 0, 1);
-  if (HOOKS.audioSplash) HOOKS.audioSplash({ tier: splashTier(rawScore, deg), speedK, heightK, bellyflop, diffDeg: deg, score: rawScore, splashSize });
+  const tier = E.flat ? 'belly' : (E.feetFirst ? (E.tierScore >= 7.0 ? 'clean' : 'normal') : splashTier(E.tierScore, deg));
+  if (HOOKS.audioSplash) HOOKS.audioSplash({ tier, speedK, heightK, bellyflop: E.flat, backflop: E.flat && E.backFlop, diffDeg: deg, score: rawScore, splashSize, slow: !!game.slowMotion });
   // 잠시 후 수중 전환 + 기포
   setTimeout(() => {
     if (game.state !== 'finished' || game.entry !== entryRef) return;
@@ -456,7 +509,7 @@ export function updateHUDText() {
 
 // ------------------------------------------------------------------ 입수 자동 슬로우모션 · 스플래쉬 상태
 export const SPLASH = {
-  armed: true, active: false, entered: false, t: 0, dur: 1.55, rate: 0.28,
+  armed: true, active: false, entered: false, t: 0, dur: 1.55, rate: SLOW.splashRate,
   camK: 0, x: 0, z: 0, power: 0, trigAlt: 0, splashSize: 0, slowest: 1, triggerCount: 0
 };
 export function resetSplashSlow() {

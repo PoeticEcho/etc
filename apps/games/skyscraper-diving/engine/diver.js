@@ -1,6 +1,8 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — diver.js
-   다이버 모델(매끄러운 로프트 인체·수영복·수모·투명 고글) · 3단계 표정 데칼 · 배치기 손자국 · 포즈
+   스카이스크래퍼 다이빙 v3.1 — diver.js
+   다이버 모델(매끄러운 로프트 인체·손가락 5지·수영복·수모·투명 고글) · 3단계 표정 데칼 · 배치기/등치기 손자국 · 포즈
+   v3.1: 뭉툭한 손 → 손바닥+엄지+검지·중지·약지·소지(3마디 관절·테이퍼·손톱) / 어깨·팔꿈치·무릎·발목 이음매 정리,
+         승모근·가슴·장딴지·발뒤꿈치·발가락 실루엣, 젖은 피부 광택 튜닝
    ============================================================================ */
 import { TAU, clamp, lerp, smoothstep } from './constants.js';
 import { S, RT } from './state.js';
@@ -9,7 +11,7 @@ import { roundRectPath } from './textures.js';
 import { game, pxToWX, diverVisY } from './physics.js';
 
 // ---- 표정 캔버스 (실시간 표정 텍스처)
-export const FACE = { cv: null, ctx: null, tex: null, mood: '', belly: false, drawn: false };
+export const FACE = { cv: null, ctx: null, tex: null, mood: '', belly: false, flop: null, drawn: false };
 
 export function getFaceCanvas() {
   if (FACE.cv) return FACE;
@@ -132,25 +134,35 @@ export function drawFace(f, mood, belly) {
   }
 }
 
-export function setDiverMood(mood, bellyflop) {
+export function setDiverMood(mood, flop) {
+  // v3.1: flop = false | true(=belly) | 'belly'(배치기) | 'back'(등치기)
+  const isBelly = flop === true || flop === 'belly';
+  const isBack = flop === 'back';
+  const anyFlop = isBelly || isBack;
   const f = getFaceCanvas();
-  if (f.drawn && f.mood === mood && f.belly === !!bellyflop) return;
-  f.mood = mood; f.belly = !!bellyflop; f.drawn = true;
-  drawFace(f, mood, !!bellyflop);
+  if (f.drawn && f.mood === mood && f.belly === anyFlop && f.flop === (flop || null)) return;
+  f.mood = mood; f.belly = anyFlop; f.flop = flop || null; f.drawn = true;
+  drawFace(f, mood, anyFlop);
   if (f.tex) f.tex.needsUpdate = true;
   if (S.diver && S.diver.parts) {
-    if (S.diver.parts.slapFront) S.diver.parts.slapFront.visible = !!bellyflop;
-    if (S.diver.parts.slapBack) S.diver.parts.slapBack.visible = !!bellyflop;
+    if (S.diver.parts.slapFront) S.diver.parts.slapFront.visible = isBelly && mood === 'hurt';
+    if (S.diver.parts.slapBack) S.diver.parts.slapBack.visible = isBack && mood === 'hurt';
   }
 }
 
-// ------------------------------------------------------------------ 다이버 빌드 (v2.2 인체 유지 + v3.0 젖은 광택 파라미터)
+// ------------------------------------------------------------------ 다이버 빌드 (v3.1: 손가락 5지·체형 마감·젖은 광택)
 export function buildDiver() {
   const scene = RT.scene;
   const root = new THREE.Group();
   const M = S.mat;
   const parts = { cur: {} };
   const mk = (geo, mat, parent) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false; parent.add(m); return m; };
+
+  // 손톱 재질 (살짝 분홍빛·자연스러운 광택)
+  if (!M.nail) {
+    M.nail = new THREE.MeshPhysicalMaterial({ color: 0xf6d0c2, roughness: 0.34, metalness: 0.0, clearcoat: 0.25, clearcoatRoughness: 0.42, envMapIntensity: 0.35 });
+    M.nail.userData._own = true;
+  }
 
   // ---- 골반(루트) : 자머(jammer) 수영복
   const pelSuit = [
@@ -160,38 +172,40 @@ export function buildDiver() {
     [0.05, 0.114, 0.164, 0.0, 0],
     [0.108, 0.106, 0.150, 0.004, 0]
   ];
-  mk(loftGeo(pelSuit, 16, 28, { e: 2.35 }), M.suit, root);
+  mk(loftGeo(pelSuit, 18, 28, { e: 2.35 }), M.suit, root);
 
   // ---- 허리 그룹(몸통·목·머리·팔)
   const waist = new THREE.Group(); waist.position.set(0, 0.10, 0); root.add(waist);
   parts.waist = waist;
 
+  // v3.1 몸통: 허리 잘록 → 갈비 → 대흉근(가슴 앞으로) → 쇄골 라인 → 승모근 경사 → 목
   const torsoKeysAbs = [
-    [0.020, 0.104, 0.150, 0.002, 0],
-    [0.070, 0.102, 0.144, 0.004, 0],
-    [0.140, 0.098, 0.134, 0.007, 0],
-    [0.210, 0.104, 0.144, 0.011, 0],
-    [0.290, 0.114, 0.158, 0.014, 0],
-    [0.360, 0.122, 0.170, 0.014, 0],
-    [0.420, 0.116, 0.186, 0.010, 0],
-    [0.455, 0.108, 0.184, 0.008, 0],
-    [0.485, 0.094, 0.152, 0.006, 0],
-    [0.510, 0.078, 0.100, 0.004, 0],
-    [0.532, 0.062, 0.064, 0.004, 0],
+    [0.020, 0.104, 0.148, 0.004, 0],
+    [0.075, 0.100, 0.140, 0.006, 0],
+    [0.145, 0.096, 0.132, 0.008, 0],
+    [0.215, 0.102, 0.142, 0.012, 0],
+    [0.285, 0.112, 0.156, 0.016, 0],
+    [0.345, 0.120, 0.168, 0.018, 0],
+    [0.400, 0.123, 0.182, 0.017, 0],
+    [0.440, 0.114, 0.186, 0.011, 0],
+    [0.468, 0.100, 0.164, 0.007, 0],
+    [0.492, 0.086, 0.128, 0.005, 0],
+    [0.514, 0.072, 0.094, 0.004, 0],
+    [0.535, 0.060, 0.062, 0.004, 0],
     [0.560, 0.053, 0.055, 0.005, 0],
     [0.590, 0.050, 0.052, 0.008, 0],
     [0.615, 0.048, 0.050, 0.008, 0]
   ];
   const torsoKeys = torsoKeysAbs.map(k => [k[0] - 0.10, k[1], k[2], k[3], k[4]]);
-  mk(loftGeo(torsoKeys, 40, 28, { e: 2.3, capTop: false }), M.skin, waist);
+  mk(loftGeo(torsoKeys, 46, 30, { e: 2.3, capTop: false }), M.skin, waist);
   const torsoSuit = [
-    [0.02, 0.109, 0.155, 0.002, 0],
-    [0.10, 0.110, 0.153, 0.004, 0],
-    [0.165, 0.104, 0.138, 0.006, 0],
-    [0.174, 0.100, 0.136, 0.006, 0],
-    [0.188, 0.100, 0.135, 0.006, 0]
+    [0.02, 0.109, 0.153, 0.004, 0],
+    [0.10, 0.106, 0.147, 0.007, 0],
+    [0.165, 0.100, 0.136, 0.008, 0],
+    [0.174, 0.097, 0.133, 0.008, 0],
+    [0.188, 0.097, 0.132, 0.008, 0]
   ].map(k => [k[0] - 0.10, k[1], k[2], k[3], k[4]]);
-  mk(loftGeo(torsoSuit, 12, 28, { e: 2.35 }), M.suit, waist);
+  mk(loftGeo(torsoSuit, 14, 30, { e: 2.35 }), M.suit, waist);
 
   // 머리
   const headG = new THREE.Group(); headG.position.set(0, 0.49, 0); waist.add(headG);
@@ -210,7 +224,7 @@ export function buildDiver() {
     [0.236, 0.046, 0.042, 0.000, 0],
     [0.248, 0.014, 0.013, 0.000, 0]
   ];
-  mk(loftGeo(headKeys, 30, 28, { e: 2.1 }), M.skin, headG);
+  mk(loftGeo(headKeys, 34, 30, { e: 2.1 }), M.skin, headG);
   // 코
   const nose = mk(new THREE.ConeGeometry(0.016, 0.048, 12), M.skin, headG);
   nose.rotation.z = -Math.PI / 2 - 0.16; nose.position.set(0.101, 0.089, 0); nose.scale.set(1, 1, 0.85);
@@ -240,7 +254,7 @@ export function buildDiver() {
     [0.250, 0.0150, 0.0140, 0.000, 0],
     [0.254, 0.004, 0.004, 0.000, 0]
   ];
-  mk(loftGeo(capKeys, 16, 26, { e: 2.1, capBottom: false }), M.cap, headG);
+  mk(loftGeo(capKeys, 18, 28, { e: 2.1, capBottom: false }), M.cap, headG);
   // 고글 (투명 틴트 렌즈 — 눈이 보인다 + 결과 시 이마로 올림)
   const goggles = new THREE.Group(); headG.add(goggles); parts.goggles = goggles;
   const strap = mk(new THREE.TorusGeometry(0.086, 0.007, 8, 40), M.strap, goggles);
@@ -251,43 +265,178 @@ export function buildDiver() {
   }
   const bridge = mk(new THREE.BoxGeometry(0.012, 0.009, 0.014), M.strap, goggles); bridge.position.set(0.100, 0.109, 0);
 
+  // ---------------------------------------------------------------- v3.1 손가락 빌더
+  // el 로컬: 손끝 -Y · 손바닥 +X(앞) · 손등 -X. 마디 관절 3개(굽힘 rotation.z: +면 손바닥 쪽), 손톱은 손등 쪽.
+  function buildDigit(parent, basePos, lens, radii, nail) {
+    const base = new THREE.Group(); base.position.set(basePos[0], basePos[1], basePos[2]); parent.add(base);
+    const joints = []; let node = base;
+    for (let k = 0; k < lens.length; k++) {
+      const sl = lens[k], r0 = radii[k], r1 = radii[k + 1];
+      const kn = new THREE.Mesh(new THREE.SphereGeometry(r0 * 1.04, 10, 8), M.skin); kn.castShadow = true; kn.frustumCulled = false; node.add(kn);
+      const g = loftGeo([
+        [-sl - 0.002, r1 * 0.82, r1 * 0.82, 0, 0],
+        [-sl * 0.52, (r0 + r1) * 0.50, (r0 + r1) * 0.50, 0, 0],
+        [0.002, r0 * 1.00, r0 * 1.00, 0, 0],
+        [0.008, r0 * 0.84, r0 * 0.84, 0, 0]
+      ], 9, 10, { e: 2.05 });
+      const seg = new THREE.Mesh(g, M.skin); seg.castShadow = true; seg.frustumCulled = false; node.add(seg);
+      if (nail && k === lens.length - 1) {
+        const nm = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), M.nail);
+        nm.scale.set(r1 * 0.30, sl * 0.38, r1 * 0.66);
+        nm.position.set(-r1 * 0.80, -sl * 0.58, 0); nm.castShadow = false; nm.frustumCulled = false; node.add(nm);
+      }
+      if (k < lens.length - 1) {
+        const jg = new THREE.Group(); jg.position.set(0, -sl, 0); node.add(jg);
+        joints.push(jg); node = jg;
+      }
+    }
+    return { base, joints };
+  }
+
+  // 검지·중지·약지·소지 (z는 엄지 쪽이 +, side로 좌우 대칭)
+  const FINGER_DEFS = [
+    { z: 0.0305, len: 0.086, r: 0.0092 },
+    { z: 0.0098, len: 0.095, r: 0.0095 },
+    { z: -0.0112, len: 0.088, r: 0.0090 },
+    { z: -0.0302, len: 0.072, r: 0.0079 }
+  ];
+  const FINGER_SPLIT = [0.40, 0.34, 0.26];
+  function makeHand(el, side) {
+    // 손바닥 (손목 → 너클, 수트 소매는 없음)
+    mk(loftGeo([
+      [-0.352, 0.0098, 0.0350, 0.0050, 0],
+      [-0.338, 0.0122, 0.0420, 0.0046, 0],
+      [-0.312, 0.0140, 0.0452, 0.0040, 0],
+      [-0.288, 0.0148, 0.0438, 0.0030, 0],
+      [-0.262, 0.0156, 0.0386, 0.0020, 0],
+      [-0.240, 0.0176, 0.0330, 0.0012, 0],
+      [-0.226, 0.0190, 0.0300, 0.0010, 0]
+    ], 22, 22, { e: 2.5 }), M.skin, el);
+    // 엄지 두둑(thenar) + 손등 너클 능선
+    const thenar = mk(new THREE.SphereGeometry(0.020, 12, 10), M.skin, el);
+    thenar.scale.set(0.78, 1.22, 0.86); thenar.position.set(0.0075, -0.264, side * 0.026);
+    const fingers = [];
+    for (let f = 0; f < 4; f++) {
+      const d = FINGER_DEFS[f];
+      const lens = [d.len * FINGER_SPLIT[0], d.len * FINGER_SPLIT[1], d.len * FINGER_SPLIT[2]];
+      const radii = [d.r, d.r * 0.92, d.r * 0.84, d.r * 0.74];
+      const dg = buildDigit(el, [0.0045, -0.340, d.z * side], lens, radii, true);
+      dg.spreadK = Math.abs(d.z) / 0.0305; dg.zRel = d.z; dg.side = side;
+      fingers.push(dg);
+    }
+    // 엄지 (2마디, 바깥 아래로 벌어짐)
+    const thumb = buildDigit(el, [0.0075, -0.264, side * 0.0300], [0.040, 0.031], [0.0120, 0.0104, 0.0086], true);
+    thumb.base.rotation.x = -side * 0.62; thumb.base.rotation.z = 0.30;
+    return { fingers, thumb };
+  }
+
   // 팔
   function makeArm(side) {
-    const sh = new THREE.Group(); sh.position.set(0, 0.34, side * 0.176); sh.rotation.order = 'ZXY'; waist.add(sh);
-    const ball = mk(new THREE.SphereGeometry(0.061, 20, 14), M.skin, sh); ball.scale.set(0.96, 0.90, 0.96);
-    const up = [[-0.302, 0.030, 0.030, 0, 0], [-0.292, 0.039, 0.038, 0, 0], [-0.262, 0.040, 0.039, 0.001, 0], [-0.205, 0.044, 0.043, 0.002, 0], [-0.135, 0.051, 0.049, 0.002, 0], [-0.070, 0.057, 0.055, 0, 0], [-0.020, 0.059, 0.058, 0, 0], [0.020, 0.048, 0.048, 0, 0], [0.046, 0.022, 0.022, 0, 0]];
-    mk(loftGeo(up, 20, 20, { e: 2.1 }), M.skin, sh);
-    const el = new THREE.Group(); el.position.set(0, -0.30, 0); sh.add(el);
-    mk(new THREE.SphereGeometry(0.043, 16, 12), M.skin, el);
-    const fo = [[-0.262, 0.020, 0.030, 0, 0], [-0.250, 0.021, 0.028, 0, 0], [-0.225, 0.028, 0.027, 0, 0], [-0.180, 0.033, 0.032, 0.001, 0], [-0.120, 0.039, 0.038, 0.002, 0], [-0.060, 0.045, 0.043, 0.001, 0], [-0.010, 0.043, 0.042, 0, 0], [0.016, 0.030, 0.030, 0, 0]];
-    mk(loftGeo(fo, 20, 20, { e: 2.1 }), M.skin, el);
-    const hand = [[-0.186, 0.003, 0.010, 0, 0], [-0.170, 0.007, 0.024, 0, 0], [-0.125, 0.011, 0.036, 0, 0], [-0.075, 0.015, 0.043, 0, 0.002], [-0.030, 0.019, 0.040, 0, 0.002], [0.002, 0.020, 0.032, 0, 0], [0.020, 0.020, 0.030, 0, 0]];
-    const hm = mk(loftGeo(hand, 16, 18, { e: 2.6 }), M.skin, el); hm.position.y = -0.248;
-    const thumb = mk(new THREE.CapsuleGeometry(0.009, 0.028, 3, 8), M.skin, el); thumb.position.set(0.010, -0.290, side * 0.034); thumb.rotation.x = side * 0.45;
-    return { sh, el, side };
+    const sh = new THREE.Group(); sh.position.set(0, 0.345, side * 0.174); sh.rotation.order = 'ZXY'; waist.add(sh);
+    // 삼각근 (어깨 관절) — 상완 로프트와 겹쳐 이음매 감춤
+    const ball = mk(new THREE.SphereGeometry(0.062, 22, 16), M.skin, sh); ball.scale.set(0.98, 0.92, 1.02);
+    const up = [
+      [-0.302, 0.0300, 0.0300, 0.002, 0],
+      [-0.288, 0.0355, 0.0350, 0.002, 0],
+      [-0.255, 0.0395, 0.0385, 0.002, 0],
+      [-0.205, 0.0440, 0.0425, 0.003, 0],
+      [-0.150, 0.0490, 0.0470, 0.003, 0],
+      [-0.095, 0.0545, 0.0525, 0.002, 0],
+      [-0.045, 0.0585, 0.0570, 0.001, 0],
+      [-0.005, 0.0560, 0.0555, 0.000, 0],
+      [0.022, 0.0440, 0.0440, 0.000, 0],
+      [0.040, 0.0200, 0.0200, 0.000, 0]
+    ];
+    mk(loftGeo(up, 28, 22, { e: 2.1 }), M.skin, sh);
+    const el = new THREE.Group(); el.position.set(0, -0.298, 0); sh.add(el);
+    const elbow = mk(new THREE.SphereGeometry(0.0395, 18, 14), M.skin, el); elbow.scale.set(1.0, 0.94, 0.97);
+    const fo = [
+      [-0.262, 0.0195, 0.0275, 0.001, 0],
+      [-0.250, 0.0215, 0.0280, 0.001, 0],
+      [-0.220, 0.0265, 0.0275, 0.002, 0],
+      [-0.175, 0.0320, 0.0315, 0.003, 0],
+      [-0.120, 0.0380, 0.0370, 0.003, 0],
+      [-0.065, 0.0415, 0.0400, 0.002, 0],
+      [-0.015, 0.0385, 0.0375, 0.000, 0],
+      [0.012, 0.0300, 0.0300, 0.000, 0]
+    ];
+    mk(loftGeo(fo, 28, 22, { e: 2.1 }), M.skin, el);
+    const hand = makeHand(el, side);
+    return { sh, el, side, fingers: hand.fingers, thumb: hand.thumb };
   }
   parts.armL = makeArm(1); parts.armR = makeArm(-1);
 
   // 다리
   function makeLeg(side) {
     const hip = new THREE.Group(); hip.position.set(0, -0.02, side * 0.094); root.add(hip);
-    const th = [[-0.468, 0.030, 0.030, 0, 0], [-0.455, 0.052, 0.050, 0, 0], [-0.40, 0.056, 0.053, 0.002, 0], [-0.34, 0.061, 0.058, 0.004, 0], [-0.22, 0.077, 0.072, 0.008, 0], [-0.10, 0.093, 0.088, 0.008, 0], [-0.02, 0.099, 0.095, 0.004, 0], [0.03, 0.094, 0.090, 0, 0], [0.06, 0.070, 0.070, 0, 0]];
-    mk(loftGeo(th, 24, 24, { e: 2.15 }), M.skin, hip);
-    const thSuit = [[-0.30, 0.068, 0.062, 0.006, 0], [-0.298, 0.070, 0.064, 0.006, 0], [-0.22, 0.086, 0.079, 0.008, 0], [-0.10, 0.102, 0.095, 0.008, 0], [-0.02, 0.106, 0.101, 0.004, 0], [0.035, 0.100, 0.095, 0, 0], [0.062, 0.074, 0.074, 0, 0]];
-    mk(loftGeo(thSuit, 14, 22, { e: 2.15 }), M.suit, hip);
+    const th = [
+      [-0.468, 0.0295, 0.0295, 0.002, 0],
+      [-0.452, 0.0400, 0.0400, 0.002, 0],
+      [-0.415, 0.0455, 0.0450, 0.003, 0],
+      [-0.360, 0.0520, 0.0510, 0.004, 0],
+      [-0.270, 0.0660, 0.0640, 0.006, 0],
+      [-0.170, 0.0830, 0.0790, 0.008, 0],
+      [-0.070, 0.0950, 0.0905, 0.008, 0],
+      [0.005, 0.0975, 0.0945, 0.004, 0],
+      [0.045, 0.0900, 0.0880, 0.000, 0],
+      [0.070, 0.0660, 0.0660, 0.000, 0]
+    ];
+    mk(loftGeo(th, 32, 26, { e: 2.15 }), M.skin, hip);
+    const thSuit = [
+      [-0.296, 0.0560, 0.0530, 0.006, 0],
+      [-0.292, 0.0600, 0.0560, 0.006, 0],
+      [-0.255, 0.0670, 0.0630, 0.007, 0],
+      [-0.170, 0.0890, 0.0840, 0.008, 0],
+      [-0.070, 0.1010, 0.0960, 0.008, 0],
+      [0.005, 0.1040, 0.1000, 0.004, 0],
+      [0.048, 0.0960, 0.0930, 0.000, 0],
+      [0.072, 0.0680, 0.0680, 0.000, 0]
+    ];
+    mk(loftGeo(thSuit, 22, 26, { e: 2.15 }), M.suit, hip);
     const kn = new THREE.Group(); kn.position.set(0, -0.46, 0); hip.add(kn);
-    const kb = mk(new THREE.SphereGeometry(0.050, 18, 14), M.skin, kn); kb.scale.set(1.0, 0.90, 0.95);
-    const shin = [[-0.436, 0.015, 0.015, 0, 0], [-0.420, 0.027, 0.026, 0, 0], [-0.33, 0.033, 0.031, -0.002, 0], [-0.24, 0.043, 0.039, -0.010, 0], [-0.17, 0.053, 0.047, -0.014, 0], [-0.085, 0.051, 0.045, -0.010, 0], [-0.02, 0.048, 0.044, 0, 0], [0.014, 0.040, 0.038, 0, 0]];
-    mk(loftGeo(shin, 22, 22, { e: 2.1 }), M.skin, kn);
-    const ft = new THREE.Group(); ft.position.set(0, -0.43, 0); kn.add(ft);
-    const ab = mk(new THREE.SphereGeometry(0.028, 14, 10), M.skin, ft); ab.position.set(0.002, 0.004, 0); ab.scale.set(1.05, 0.95, 0.95);
-    const footKeys = [[-0.215, 0.003, 0.010, 0, 0], [-0.200, 0.008, 0.026, 0, 0], [-0.150, 0.016, 0.038, 0, 0], [-0.085, 0.026, 0.042, 0, 0], [-0.020, 0.036, 0.040, 0, 0], [0.030, 0.036, 0.036, 0, 0], [0.056, 0.022, 0.024, 0, 0]];
-    const fm = mk(loftGeo(footKeys, 16, 18, { e: 2.3 }), M.skin, ft); fm.rotation.z = Math.PI / 2;
+    const kb = mk(new THREE.SphereGeometry(0.0495, 20, 16), M.skin, kn); kb.scale.set(0.97, 0.92, 0.93);
+    const kneecap = mk(new THREE.SphereGeometry(0.026, 14, 12), M.skin, kn); kneecap.scale.set(0.50, 0.95, 0.78); kneecap.position.set(0.034, 0.000, 0);
+    const shin = [
+      [-0.436, 0.0150, 0.0150, 0.001, 0],
+      [-0.420, 0.0235, 0.0230, 0.000, 0],
+      [-0.380, 0.0260, 0.0250, -0.001, 0],
+      [-0.320, 0.0310, 0.0295, -0.004, 0],
+      [-0.245, 0.0405, 0.0375, -0.011, 0],
+      [-0.165, 0.0525, 0.0470, -0.016, 0],
+      [-0.085, 0.0510, 0.0450, -0.011, 0],
+      [-0.020, 0.0470, 0.0435, -0.002, 0],
+      [0.014, 0.0395, 0.0375, 0.000, 0]
+    ];
+    mk(loftGeo(shin, 30, 24, { e: 2.1 }), M.skin, kn);
+    const ft = new THREE.Group(); ft.position.set(0, -0.432, 0); kn.add(ft);
+    const ab = mk(new THREE.SphereGeometry(0.0275, 16, 12), M.skin, ft); ab.position.set(0.003, 0.004, 0); ab.scale.set(1.05, 0.95, 0.98);
+    const heel = mk(new THREE.SphereGeometry(0.0250, 16, 12), M.skin, ft); heel.position.set(-0.040, -0.010, 0); heel.scale.set(1.05, 0.95, 0.98);
+    const footKeys = [
+      [-0.170, 0.0165, 0.0405, 0, 0],
+      [-0.130, 0.0190, 0.0398, 0, 0],
+      [-0.085, 0.0245, 0.0400, 0, 0],
+      [-0.025, 0.0325, 0.0382, 0, 0.002],
+      [0.028, 0.0320, 0.0345, 0, 0],
+      [0.050, 0.0180, 0.0220, 0, 0]
+    ];
+    const fm = mk(loftGeo(footKeys, 22, 20, { e: 2.3 }), M.skin, ft); fm.rotation.z = Math.PI / 2;
+    // 발가락 5개 (엄지발가락이 안쪽) — 발앞꿈치(볼)와 뿌리까지 겹쳐 이음매 없이
+    const toeDefs = [
+      { z: -0.0295, x: 0.185, r: 0.0125, sx: 1.70, sy: 0.82, sz: 0.95 },
+      { z: -0.0105, x: 0.183, r: 0.0098, sx: 1.75, sy: 0.80, sz: 0.88 },
+      { z: 0.0055, x: 0.181, r: 0.0090, sx: 1.70, sy: 0.78, sz: 0.86 },
+      { z: 0.0195, x: 0.178, r: 0.0082, sx: 1.65, sy: 0.76, sz: 0.84 },
+      { z: 0.0315, x: 0.172, r: 0.0074, sx: 1.55, sy: 0.74, sz: 0.82 }
+    ];
+    for (const td of toeDefs) {
+      const tm = mk(new THREE.SphereGeometry(td.r, 12, 10), M.skin, ft);
+      tm.scale.set(td.sx, td.sy, td.sz); tm.position.set(td.x, -0.008, td.z * side);
+    }
     return { hip, kn, ft, side };
   }
   parts.legL = makeLeg(1); parts.legR = makeLeg(-1);
 
-  // 배치기 붉은 손자국 데칼 (배치기일 때만 표시)
+  // 배치기/등치기 붉은 손자국 데칼 (배치기=앞, 등치기=뒤 — 해당 부위에만 표시)
   const slapMat = new THREE.MeshStandardMaterial({ map: S.tex.handprintTex, transparent: true, depthWrite: false, roughness: 0.55, metalness: 0.0, envMapIntensity: 0.3, opacity: 0.88, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   slapMat.userData._own = true;
   const slapFront = new THREE.Mesh(patchGeo(torsoKeys, 0.030, 0.220, 0.72, 0.0032, 0, 14, 18, 2.3), slapMat);
@@ -300,7 +449,7 @@ export function buildDiver() {
   S.diver = { root, parts, wetK: 0 };
 }
 
-// ------------------------------------------------------------------ 포즈 (v2.2 그대로)
+// ------------------------------------------------------------------ 포즈 (v3.1: 손가락 포즈 연동 + 기존 몸 포즈 유지)
 export function poseDiver(dt) {
   const D = S.diver; if (!D) return;
   const p = game.diver.poseFactor, t = S.time;
@@ -309,6 +458,9 @@ export function poseDiver(dt) {
   const belly = !!(game.entry && game.entry.bellyflop);
   let hip, knee, ankle, waistT, headT;
   let eL, bL, aL, eR, bR, aR;
+  // 손가락: curl[3]=마디 굽힘(rad, +면 손바닥 쪽), spread=벌림(rad), th=엄지 벌림(rad)
+  let cL, cR, spL, spR, thL, thR;
+  const same = (c) => c;
   if (st === 'diving') {
     const tk = smoothstep(0.10, 0.85, p);
     hip = lerp(0.045, 2.04, tk);
@@ -318,6 +470,8 @@ export function poseDiver(dt) {
     eL = eR = el; bL = bR = bd; aL = aR = ad;
     waistT = lerp(0.03, 0.28, tk);
     headT = lerp(-0.14, 0.05, tk);
+    // 기본 LAYOUT/PIKE/TUCK: 손가락을 가지런히 모으고 곧게 뻗은 다이빙 기본형
+    cL = cR = [0.028, 0.05, 0.065]; spL = spR = 0.006; thL = thR = 0.34;
   } else if (st === 'finished') {
     const w1 = Math.sin(t * 2.1), w2 = Math.sin(t * 2.1 + 1.9);
     if (mood === 'happy') {
@@ -325,20 +479,41 @@ export function poseDiver(dt) {
       eL = 2.42 + Math.sin(t * 5.4) * 0.17; bL = 0.20 + Math.sin(t * 5.4 + 0.7) * 0.07; aL = -0.42;
       eR = 2.42 + Math.sin(t * 5.4 + 1.1) * 0.17; bR = 0.20 + Math.sin(t * 5.4 + 1.8) * 0.07; aR = -0.42;
       waistT = 0.02 + w1 * 0.025; headT = -0.06 + Math.sin(t * 3.1) * 0.03;
+      // 환호: 손가락을 살짝 펴서 벌리고 신나게 흔들기
+      const hw = Math.sin(t * 6.0), hw2 = Math.sin(t * 6.0 + 1.3);
+      cL = [0.02 + 0.05 * Math.max(0, hw), 0.045 + 0.06 * Math.max(0, hw), 0.035 + 0.05 * Math.max(0, hw2)];
+      cR = [0.02 + 0.05 * Math.max(0, hw2), 0.045 + 0.06 * Math.max(0, hw2), 0.035 + 0.05 * Math.max(0, -hw)];
+      spL = 0.15 + 0.05 * Math.sin(t * 5.2); spR = 0.15 + 0.05 * Math.sin(t * 5.2 + 0.9);
+      thL = thR = 0.10 + 0.05 * Math.sin(t * 5.2);
     } else if (mood === 'hurt') {
       hip = 0.72 + w1 * 0.06; knee = 1.05 + w2 * 0.08; ankle = -0.40;
       eL = 0.50 + w1 * 0.05; bL = 1.46 + w2 * 0.05; aL = 0.40;
       eR = 1.45 + Math.sin(t * 7.2) * 0.42; bR = 0.55; aR = -0.28;
       waistT = (belly ? 0.30 : 0.22) + w1 * 0.04; headT = 0.12;
+      if (belly) {
+        // 배치기: 왼손은 배를 감싸 쥐고(강하게 웅크림) 오른손은 허우적(펴서 흔들기)
+        const fw = Math.sin(t * 9.0);
+        cL = [0.58, 0.82, 0.52];
+        cR = [0.05 + 0.07 * Math.max(0, fw), 0.10 + 0.08 * Math.max(0, Math.sin(t * 9.0 + 0.8)), 0.07 + 0.05 * Math.max(0, Math.sin(t * 9.0 + 1.6))];
+        spL = 0.02; spR = 0.17 + 0.06 * Math.sin(t * 8.0); thL = 0.55; thR = 0.22;
+      } else {
+        cL = [0.34 + 0.10 * w1, 0.50 + 0.10 * w1, 0.38]; cR = [0.34 + 0.10 * w2, 0.50 + 0.10 * w2, 0.38];
+        spL = spR = 0.07 + 0.03 * Math.sin(t * 7.0); thL = thR = 0.40;
+      }
     } else {
       hip = 0.18 + w1 * 0.05; knee = 0.28 + w2 * 0.07; ankle = -0.28;
       eL = 0.78 + Math.sin(t * 2.8) * 0.24; bL = 0.62 + Math.sin(t * 2.8 + 0.6) * 0.14; aL = -0.06;
       eR = 0.78 + Math.sin(t * 2.8 + 1.5) * 0.24; bR = 0.62 + Math.sin(t * 2.8 + 2.1) * 0.14; aR = -0.06;
       waistT = 0.04; headT = 0.03;
+      // ok(그럭저럭·발부터): 힘을 살짝 뺀 자연스러운 손
+      cL = [0.20 + 0.05 * w1, 0.27 + 0.05 * w1, 0.20]; cR = [0.20 + 0.05 * w2, 0.27 + 0.05 * w2, 0.20];
+      spL = spR = 0.05; thL = thR = 0.40;
     }
   } else {
     eL = eR = 0.13 + Math.sin(t * 1.6) * 0.025; bL = bR = 0.15; aL = aR = 0.11;
     waistT = 0.0; headT = 0.0; hip = 0.03; knee = 0.05; ankle = -0.03;
+    // 대기: 편안하게 살짝 굽힌 손
+    cL = cR = [0.16, 0.20, 0.16]; spL = spR = 0.03; thL = thR = 0.42;
   }
   const k = 1 - Math.exp(-13 * dt);
   const cur = D.parts.cur;
@@ -352,17 +527,54 @@ export function poseDiver(dt) {
   const gT = (st === 'finished') ? 1 : 0;   // 결과 시점엔 고글을 이마로 올려 표정을 확 보여준다
   const G = L('gog', gT);
   if (pr.goggles) { pr.goggles.position.y = G * 0.050; pr.goggles.position.x = G * 0.012; }
+
+  // ---- v3.1 손가락 포즈 적용 (양손)
+  const applyHand = (arm, curl, spread, th) => {
+    if (!arm || !arm.fingers) return;
+    const hn = arm.side > 0 ? 'hl' : 'hr';
+    const sp = L(hn + 'sp', spread);
+    const tb = L(hn + 'th', th);
+    arm.thumb.base.rotation.x = -arm.side * (0.52 + tb);
+    arm.thumb.base.rotation.z = L(hn + 'tz', 0.30 + curl[0] * 0.55);
+    arm.thumb.joints[0].rotation.z = L(hn + 'ta', curl[1] * 0.90);
+    for (let f = 0; f < arm.fingers.length; f++) {
+      const dg = arm.fingers[f];
+      const fm = [0.95, 1.0, 1.06, 1.14][f];     // 소지일수록 살짝 더 말림
+      dg.base.rotation.x = -Math.sign(dg.zRel) * arm.side * dg.spreadK * sp;
+      dg.base.rotation.z = L(hn + 'f' + f + 'a', curl[0] * fm);
+      dg.joints[0].rotation.z = L(hn + 'f' + f + 'b', curl[1] * fm);
+      dg.joints[1].rotation.z = L(hn + 'f' + f + 'c', curl[2] * fm);
+    }
+  };
+  applyHand(pr.armL, cL, spL, thL);
+  applyHand(pr.armR, cR, spR, thR);
 }
 
-// v3.0 젖은 피부·수영복 광택 (입수 후 물에서 나오면 roughness↓ clearcoat↑)
+// v3.1 젖은 피부·수영복 광택 — 플라스틱 마네킹처럼 번들거리지 않게 절제 (입수 후 물에서 나오면 자연스럽게 젖은 톤)
 export function updateDiverWet(dt) {
   if (!S.diver) return;
   const M = S.mat;
   const target = (game.state === 'finished') ? 1 : 0;
   S.diver.wetK += (target - S.diver.wetK) * Math.min(1, dt * 2.4);
   const w = S.diver.wetK;
-  if (M.skin) { M.skin.roughness = lerp(0.50, 0.24, w); M.skin.clearcoat = lerp(0.06, 0.55, w); M.skin.clearcoatRoughness = lerp(0.60, 0.18, w); M.skin.envMapIntensity = (M.skin.userData.envBase || 0.42) * (1 + 0.5 * w); }
-  if (M.suit) { M.suit.roughness = lerp(0.46, 0.22, w); M.suit.clearcoat = lerp(0.22, 0.7, w); M.suit.clearcoatRoughness = lerp(0.35, 0.12, w); M.suit.envMapIntensity = (M.suit.userData.envBase || 0.65) * (1 + 0.5 * w); }
+  if (M.skin) { M.skin.roughness = lerp(0.50, 0.35, w); M.skin.clearcoat = lerp(0.06, 0.30, w); M.skin.clearcoatRoughness = lerp(0.60, 0.32, w); M.skin.envMapIntensity = (M.skin.userData.envBase || 0.42) * (1 + 0.26 * w); }
+  if (M.suit) { M.suit.roughness = lerp(0.46, 0.29, w); M.suit.clearcoat = lerp(0.22, 0.48, w); M.suit.clearcoatRoughness = lerp(0.35, 0.22, w); M.suit.envMapIntensity = (M.suit.userData.envBase || 0.65) * (1 + 0.32 * w); }
+  if (M.nail) { M.nail.roughness = lerp(0.36, 0.25, w); M.nail.clearcoat = lerp(0.2, 0.42, w); }
+}
+
+// v3.1 척추 굽힘 보정: 웅크리기(TUCK)로 허리가 굽으면 골반→머리 벡터가 몸통 축(S.angle)에서 벗어난다.
+//   월드 벡터 = R(-a)(0,0.10) + R(-a+W)(0,0.49) → 유효 각도 = a − φ(W), φ(W)=atan2(0.49 sinW, 0.10+0.49 cosW)
+//   LAYOUT 기본 허리각 W0=0.03에서의 미세 기울기를 0으로 놐아 "머리부터 수직 = 오차 0°" 기준을 유지한다.
+export const WAIST_NEUTRAL = 0.03;
+export function spineBendAngle(w) {
+  const phi = (x) => Math.atan2(0.49 * Math.sin(x), 0.10 + 0.49 * Math.cos(x));
+  return phi(w == null ? WAIST_NEUTRAL : w) - phi(WAIST_NEUTRAL);
+}
+export function getSpineBend() {
+  if (!S.diver || !S.diver.parts || !S.diver.parts.cur) return 0;
+  const w = S.diver.parts.cur.waist;
+  // 펴진 LAYOUT(기본 W0=0.03) 이하의 미세 기울기는 0으로 — 웅크려 굽은 만큼만 양수 보정
+  return Math.max(0, spineBendAngle(w == null ? WAIST_NEUTRAL : w));
 }
 
 export function updateDiver3(rawDt) {

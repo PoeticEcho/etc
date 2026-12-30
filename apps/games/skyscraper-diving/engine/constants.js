@@ -1,6 +1,6 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — constants.js
-   수학 헬퍼 · 물리 상수(P) · 랜드마크 메타(LMS) · 구름 층 고도 · 그래픽 키
+   스카이스크래퍼 다이빙 v3.1 — constants.js
+   수학 헬퍼 · 물리 상수(P) · 랜드마크 메타(LMS) · 구름 층 고도 · 그래픽 키 · 저속모드 정책
    ============================================================================ */
 
 export const TAU = Math.PI * 2;
@@ -41,6 +41,16 @@ export const P = {
   tuckSpinMax: 1.05    // TUCK 최대 각속도(rad/frame)
 };
 
+// ------------------------------------------------------------------ v3.1 저속모드(슬로우모션) 정책
+// 기본 ON. 0.2배는 850m에서 60초 넘게 걸려 답답했으므로 0.35배(약 2.9배 여유 시간)로 조정.
+// 에어 드래그도 dt 스케일로 바꿔 저속모드에서도 궤적·종단속도가 정상 모드와 같게 유지된다(진짜 시간 확대).
+export const SLOW = {
+  defaultOn: true,
+  scale: 0.35,          // 기본 저속 시간 배율
+  splashScale: 0.55,    // 저속모드 중 'SLOW SPLASH' 입수 슬로우 추가 배율 (0.28*0.55≈0.154)
+  splashRate: 0.28      // 정상 모드에서의 입수 슬로우 배율
+};
+
 // ------------------------------------------------------------------ 5종 랜드마크 (실제 높이 그대로 같은 씬에 항상 서 있음)
 export const LMS = [
   { key: 'platform', name: '올림픽 다이빙대', h: 10, x: 30, z: -32, yaw: -1.87, tick: 4 },
@@ -64,4 +74,4 @@ export const POOL = { cx: 20, cz: 0, r: 30, floorY: -13.45, maxDepthM: 13.0 };
 // 사운드/음소거 저장 키
 export const SOUND_STORE_KEY = 'skyscraper-diving-sound-v1';
 export const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
-export const APP_VERSION = 'v3.0';
+export const APP_VERSION = 'v3.1';
