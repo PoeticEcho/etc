@@ -1,10 +1,12 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.1 — physics.js
+   스카이스크래퍼 다이빙 v4.0 — physics.js
    낙하·회전(꾹 누름/떼기/탭탭)·수중 감속·부상 상태 머신·점수·등급·입수 슬로우모션
    + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
+   + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
+import { updateRecords, recordsText } from './records.js';
 
 // ------------------------------------------------------------------ Game State (원본 + 3D 보조 필드)
 export let game = {
@@ -12,6 +14,9 @@ export let game = {
   timeScale: 1.0,
   slowMotion: SLOW.defaultOn,   // v3.1: 저속모드 기본 ON
   cameraMode: 'auto',
+  spaceMode: false,             // v4.0 히든 우주 모드
+  space: { heat: 0, maxMach: 0, sonicDone: false, charred: false, steam: null, spins: 0 },
+  rings: { list: [], combo: 0, best: 0, bonus: 0, passed: 0, total: 0 },
 
   cam: { x: 0, y: 0, targetX: 0, targetY: 0 },
 
@@ -24,7 +29,7 @@ export let game = {
     poseFactor: 0,
     direction: 1,
     maxDepth: 0, // 최대 수심 기록용
-    spinDir: 1, holdT: 0, wasTouch: false, tapPulse: 0, taps: 0,
+    spinDir: 1, holdT: 0, wasTouch: false, tapPulse: 0, taps: 0, spinTotal: 0,
     yaw: 0        // 수면 부상 후 카메라 정면 응시용
   },
 
@@ -56,7 +61,7 @@ export let game = {
 };
 
 export function updateLabels() {
-  UI.lblHeight.innerText = UI.inpHeight.value + 'm';
+  UI.lblHeight.innerText = game.spaceMode ? '🚀 우주 100km' : UI.inpHeight.value + 'm';
   const jumpVal = UI.inpJump.value;
   UI.lblJump.innerText = jumpVal > 70 ? '강력함' : (jumpVal > 40 ? '보통' : '약함');
   UI.lblRun.innerText = UI.inpRun.value + '%';
@@ -81,7 +86,7 @@ export function resetGame(fullReset = true) {
     game.cam.x = 0;
   }
 
-  const heightMeters = parseInt(UI.inpHeight.value, 10);
+  const heightMeters = game.spaceMode ? SPACE.simH : parseInt(UI.inpHeight.value, 10);
   game.totalHeightMeters = heightMeters;
   const dropPx = heightMeters * P.meterScale;
 
@@ -97,9 +102,13 @@ export function resetGame(fullReset = true) {
   game.diver.angularMom = 0;
   game.diver.poseFactor = 0;
   game.diver.maxDepth = 0;
-  game.diver.spinDir = 1; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0;
+  game.diver.spinDir = 1; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0; game.diver.spinTotal = 0;
   game.diver.yaw = 0;
   game.diveClock = 0;
+  // v4.0 우주 상태·링 초기화
+  game.space.heat = 0; game.space.maxMach = 0; game.space.sonicDone = false; game.space.charred = false; game.space.steam = null; game.space.spins = 0;
+  game.rings.combo = 0; game.rings.best = 0; game.rings.bonus = 0; game.rings.passed = 0; game.rings.total = 0;
+  if (UI.hudSpace) UI.hudSpace.classList.add('hidden');
   // 표정·붉은 자국·고글 위치·부상 리액션 초기화
   game.entry = null; game.finishT = 0; game.surfacing = false; game.surfT0 = 0; game.surfK = 0; game.surfFromAngle = 0; game.surfFromY = 0;
   if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood('focus', false);
@@ -131,6 +140,12 @@ export function startDive() {
   UI.actionArea.classList.remove('hidden');
   UI.actionArea.classList.add('flex');
   UI.btnRestartOverlay.classList.remove('hidden');
+  // v4.0 우주 모드 HUD (MACH·HEAT·RE-ENTRY) + 링 카운터
+  if (UI.hudSpace) UI.hudSpace.classList.toggle('hidden', !game.spaceMode);
+  if (UI.hudRingsRow) UI.hudRingsRow.classList.toggle('hidden', !(game.rings.total > 0));
+  if (UI.hudReentry) UI.hudReentry.classList.remove('show');
+  game.space.maxMach = 0; game.space.sonicDone = false; game.space.spins = 0;
+  game.diver.spinTotal = 0;
 
   const jumpPower = parseInt(UI.inpJump.value, 10) / 100;
   const runPower = parseInt(UI.inpRun.value, 10) / 100;
@@ -213,6 +228,9 @@ export function update(rawDt) {
     game.diver.x += game.diver.vx * dt;
     game.diver.y += game.diver.vy * dt;
     game.diver.angle += game.diver.angularVel * dt;
+    // v4.0 최대 연속 회전 (회전수 = 총 회전각 / 2π)
+    game.diver.spinTotal = (game.diver.spinTotal || 0) + Math.abs(game.diver.angularVel * dt);
+    game.space.spins = game.diver.spinTotal / (Math.PI * 2);
 
     if (game.trail.length === 0 || Math.hypot(game.diver.x - game.trail[game.trail.length - 1].x, game.diver.y - game.trail[game.trail.length - 1].y) > 30) {
       game.trail.push({ x: game.diver.x, y: game.diver.y });
@@ -378,14 +396,33 @@ export function handleEntry() {
   }
   if (isRipEntry) createWorthingtonJet(game.diver.x, game.waterLevel);
 
+  // v4.0 우주 모드 반전 엔딩 리액션 (완벽/깔끔 = 궤도 수직 입수 · 보통/발부터 = 머쓱 · 배치기/등치기 = 전설의 인간 유성 배치기)
+  const space = !!game.spaceMode;
+  if (space) {
+    if (E.headFirst && rawScore >= 8.0) {
+      reaction = '궤도 수직 입수 성공!! 🏅'; badge = isRipEntry ? '🏅' : '😄';
+      comment = isRipEntry ? 'Orbital Entry! 🚀' : 'Nice Dive!';
+    } else if (E.headFirst && rawScore >= 5.0) {
+      reaction = '구름 뚫고 무사 입수 😅';
+    } else if (E.feetFirst) {
+      reaction = '발부터 입수! 🙃';
+    } else if (E.flat) {
+      reaction = '전설의 인간 유성 배치기!! ☄️'; badge = '☄️'; comment = 'LEGENDARY METEOR! ☄️';
+    }
+  }
+
   // 입수 결과 → 3단계 표정 + 배치기/등치기 손자국(배=앞, 등=뒤)
   const bellyflop = E.flat && E.bellyFlop;
+  const charred = space && E.flat;
+  const steam = space && game.space.heat > 0.18;
+  game.space.charred = charred; game.space.steam = steam || null;
   game.entry = {
     score: rawScore, scoreShown: score, diffDeg: deg, tiltDeg: Math.round(E.tiltDeg), spineBendDeg: +(spineBend * 180 / Math.PI).toFixed(1),
-    isRipEntry, mood, bellyflop, backflop: E.flat && E.backFlop, flat: E.flat, feetFirst: E.feetFirst, reaction, badge
+    isRipEntry, mood, bellyflop, backflop: E.flat && E.backFlop, flat: E.flat, feetFirst: E.feetFirst, reaction, badge,
+    space, charred, steam, flopType: E.flopType
   };
   const entryRef = game.entry;
-  if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType);
+  if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType, charred);
 
   createSplash(game.diver.x, game.waterLevel, splashSize, isRipEntry);
   createBubbles(game.diver.x, game.waterLevel, 50); // 거품 많이
@@ -396,7 +433,7 @@ export function handleEntry() {
   const speedK = clamp((Math.abs(game.diver.vy) - 8) / 100, 0, 1);
   const heightK = clamp(game.totalHeightMeters / 850, 0, 1);
   const tier = E.flat ? 'belly' : (E.feetFirst ? (E.tierScore >= 7.0 ? 'clean' : 'normal') : splashTier(E.tierScore, deg));
-  if (HOOKS.audioSplash) HOOKS.audioSplash({ tier, speedK, heightK, bellyflop: E.flat, backflop: E.flat && E.backFlop, diffDeg: deg, score: rawScore, splashSize, slow: !!game.slowMotion });
+  if (HOOKS.audioSplash) HOOKS.audioSplash({ tier, speedK, heightK, bellyflop: E.flat, backflop: E.flat && E.backFlop, diffDeg: deg, score: rawScore, splashSize, slow: !!game.slowMotion, steam });
   // 잠시 후 수중 전환 + 기포
   setTimeout(() => {
     if (game.state !== 'finished' || game.entry !== entryRef) return;
@@ -425,6 +462,17 @@ export function handleEntry() {
 
     UI.scorePanel.classList.remove('hidden');
     UI.btnRestartOverlay.classList.add('hidden');
+    // v4.0 최고 기록(점수·마하·회전·링 콤보) + 링 보너스 — 결과 카드 하단 컴팩트 노출
+    try {
+      const rec = updateRecords({ score: rawScore, mach: game.space.maxMach || 0, spins: game.space.spins || 0, ringCombo: game.rings.best || 0 });
+      if (UI.resRecords) UI.resRecords.innerText = recordsText(rec.records) + (rec.newBest.length ? ' 🆕' : '');
+      if (UI.resBonus) {
+        UI.resBonus.classList.toggle('hidden', !(game.rings.total > 0));
+        if (UI.resRings) UI.resRings.innerText = game.rings.passed + '/' + game.rings.total;
+        if (UI.resRingBonus) UI.resRingBonus.innerText = '+' + game.rings.bonus.toFixed(0);
+      }
+    } catch (e) {}
+    if (space && HOOKS.onSpaceResult) HOOKS.onSpaceResult(mood, E.flopType, isRipEntry);
     if (HOOKS.audioResult) HOOKS.audioResult(mood, isRipEntry, bellyflop);
   }, 2500); // 깊게 들어가므로 딜레이를 줌
 }
@@ -498,6 +546,20 @@ export function updateParticles(dt) {
 }
 
 export function updateHUDText() {
+  if (game.spaceMode) {
+    // v4.0 우주 모드 HUD: 압축 고도(100,000m→0m) · 마하 · 열기 게이지
+    const h3 = clamp((game.waterLevel - game.diver.y) / P.meterScale, 0, SPACE.simH);
+    const altM = spaceAltFromY(h3);
+    const mach = spaceMachFromAlt(altM);
+    UI.hudAlt.innerText = fmtAltM(altM);
+    UI.hudSpd.innerText = `${(Math.abs(game.diver.vy) * 60 / P.meterScale * 3.6).toFixed(0)} km/h`;
+    if (UI.hudMach) UI.hudMach.innerText = mach.toFixed(1);
+    const heat = clamp(game.space.heat || 0, 0, 1);
+    if (UI.hudHeatGauge) UI.hudHeatGauge.style.width = (heat * 100).toFixed(0) + '%';
+    if (UI.hudHeatLbl) UI.hudHeatLbl.innerText = heat > 0.7 ? 'EXTREME' : (heat > 0.25 ? 'HOT' : 'COOL');
+    if (UI.hudRings) UI.hudRings.innerText = game.rings.passed + '/' + game.rings.total;
+    return;
+  }
   // 높이
   let alt = Math.max(0, (game.waterLevel - game.diver.y) / P.meterScale);
   UI.hudAlt.innerText = `${alt.toFixed(1)}m`;
@@ -505,6 +567,7 @@ export function updateHUDText() {
   // 속도 (대략적인 km/h 환산)
   let speedKmh = Math.abs(game.diver.vy) * 60 / P.meterScale * 3.6;
   UI.hudSpd.innerText = `${speedKmh.toFixed(1)} km/h`;
+  if (UI.hudRings) UI.hudRings.innerText = game.rings.passed + '/' + game.rings.total;
 }
 
 // ------------------------------------------------------------------ 입수 자동 슬로우모션 · 스플래쉬 상태

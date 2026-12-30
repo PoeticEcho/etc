@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.1 — audio.js
+   스카이스크래퍼 다이빙 v4.0 — audio.js
    Web Audio 절차적 효과음 엔진 (외부 음원 파일 0개 · 순수 합성)
      · v3.1 합성 Convolution Reverb (야외 도심/수영장 반사 IR — 초기 반사 + 부드러운 감쇠 테일, dry/wet 버스 분리, 수중 진입 시 웻 감소)
      · 낙하 바람 "쉬이이~" : 멀티밴드 핑크/브라운 노이즈 + 좌우 스테레오 공기 흐름 + 절제된 속도 공진, 저속모드에선 더 묵직하게
@@ -12,7 +12,9 @@ import { clamp, SOUND_STORE_KEY } from './constants.js';
 
 const S = {
   nodes: 0, whooshes: 0, bubbles: 0, surfaces: 0, results: 0, errors: 0,
-  splashes: [], lastSplash: null, underOn: false, windOn: false
+  splashes: [], lastSplash: null, underOn: false, windOn: false,
+  // v4.0 우주/재진입/소닉붐/링/해금/수증기 카운터
+  sonicBooms: 0, ringChimes: 0, unlocks: 0, steams: 0, lastSonic: null, lastRing: null
 };
 
 const WET_OUT = 0.42;       // 야외 리버브 기본 웻 레벨
@@ -22,6 +24,7 @@ export const AudioEngine = {
   ctx: null, master: null, bus: null, muffle: null, comp: null,
   dryGain: null, revSend: null, convolver: null, wetGain: null, irBuf: null,
   wind: null, wbub: null, rumble: null, muted: false, unlocked: false, ready: false,
+  spaceDrone: null, heart: null, plasma: null, crackle: null, _spaceMixLast: { s: -1, p: -1 },
   onMuteChange: null, _grains: 0, _slowK: 0,
 
   // ---- 초기화 (음소거 저장값 로드 — AudioContext 는 첫 제스처/호출 시 지연 생성)
@@ -60,6 +63,7 @@ export const AudioEngine = {
       this._noise = { white: this._makeNoise('white'), pink: this._makeNoise('pink'), brown: this._makeNoise('brown') };
       this._buildWind();
       this._buildUnderwaterLoop();
+      this._buildSpaceLoops();
       this.ready = true;
       return true;
     } catch (e) { S.errors++; console.warn('[sky] audio init', e && e.message); this.ctx = null; return false; }
@@ -164,6 +168,169 @@ export const AudioEngine = {
     rsrc.connect(rf); rf.connect(rg); rg.connect(this.bus); rsrc.start();
     this.rumble = { src: rsrc, filt: rf, g: rg };
     S.nodes += 8;
+  },
+
+  // ---- v4.0 우주 진공 드론 · 심장박동 펄스 · 재진입 플라즈마 로어 · 지직거리는 스파크 텍스처
+  _makeCrackle() {
+    const ctx = this.ctx, len = Math.floor(ctx.sampleRate * 1.8);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let n = 0;
+    while (n < len) {
+      n += Math.floor(20 + Math.random() * Math.random() * 1400);
+      if (n >= len) break;
+      const amp = (0.35 + Math.random() * 0.65) * (Math.random() < 0.5 ? 1 : -1);
+      const dur = 8 + Math.floor(Math.random() * 42);
+      for (let i = 0; i < dur && n + i < len; i++) d[n + i] += amp * Math.pow(1 - i / dur, 2) * (Math.random() * 2 - 1);
+    }
+    S.nodes++;
+    return buf;
+  },
+  _buildSpaceLoops() {
+    const ctx = this.ctx, bus = this.bus;
+    const mkBus = () => { const g = ctx.createGain(); g.gain.value = 0; g.connect(bus); return g; };
+    // (1) 우주 진공 드론 — 브라운 초저역 + 사인 41/62Hz
+    {
+      const b = mkBus();
+      const n = ctx.createBufferSource(); n.buffer = this._noise.brown; n.loop = true;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 72; lp.Q.value = 0.7;
+      const ng = ctx.createGain(); ng.gain.value = 0.55; n.connect(lp); lp.connect(ng); ng.connect(b); n.start();
+      for (const [f, g, type] of [[41.2, 0.13, 'sine'], [61.7, 0.055, 'sine'], [82.4, 0.018, 'triangle']]) {
+        const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
+        const og = ctx.createGain(); og.gain.value = g; o.connect(og); og.connect(b); o.start();
+      }
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07; const lg = ctx.createGain(); lg.gain.value = 18; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
+      this.spaceDrone = { bus: b, lp, ng };
+      S.nodes += 12;
+    }
+    // (2) 먹먹한 심장박동 펄스 — 52Hz 사인을 ~1.05Hz(더블 펄스) LFO로 변조
+    {
+      const b = mkBus();
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = 52;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 140; lp.Q.value = 0.6;
+      const g = ctx.createGain(); g.gain.value = 0.018;
+      const l1 = ctx.createOscillator(); l1.type = 'sine'; l1.frequency.value = 1.05; const l1g = ctx.createGain(); l1g.gain.value = 0.085; l1.connect(l1g); l1g.connect(g.gain); l1.start();
+      const l2 = ctx.createOscillator(); l2.type = 'sine'; l2.frequency.value = 2.1; const l2g = ctx.createGain(); l2g.gain.value = 0.035; l2.connect(l2g); l2g.connect(g.gain); l2.start();
+      o.connect(lp); lp.connect(g); g.connect(b); o.start();
+      this.heart = { bus: b, g, lp };
+      S.nodes += 10;
+    }
+    // (3) 재진입 플라즈마 로어 — 두터운 저역/중역 + 지지직 스파크
+    {
+      const b = mkBus();
+      const add = (buf, type, freq, q, gain) => {
+        const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
+        const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+        const g = ctx.createGain(); g.gain.value = gain; s.connect(f); f.connect(g); g.connect(b); s.start();
+        return { s, f, g };
+      };
+      const lo = add(this._noise.brown, 'lowpass', 135, 0.6, 0.68);
+      const mid = add(this._noise.pink, 'bandpass', 430, 0.65, 0.52);
+      const hi = add(this._noise.white, 'bandpass', 1500, 0.55, 0.20);
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 2.3; const lg = ctx.createGain(); lg.gain.value = 0.16; lfo.connect(lg); lg.connect(lo.g.gain); lfo.start();
+      this.plasma = { bus: b, lo, mid, hi };
+      S.nodes += 14;
+    }
+    // (4) 스파크 크래클 (지직거리는 고역)
+    {
+      const b = mkBus();
+      const s = ctx.createBufferSource(); s.buffer = this._makeCrackle(); s.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3100; f.Q.value = 0.8;
+      const g = ctx.createGain(); g.gain.value = 0.75; s.connect(f); f.connect(g); g.connect(b); s.start();
+      const h = ctx.createBufferSource(); h.buffer = this._noise.white; h.loop = true;
+      const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 4600; hf.Q.value = 0.7;
+      const hg = ctx.createGain(); hg.gain.value = 0.06; h.connect(hf); hf.connect(hg); hg.connect(b); h.start();
+      this.crackle = { bus: b, s, f, g };
+      S.nodes += 8;
+    }
+  },
+  spaceStart() { S.spaceWanted = true; },
+  spaceStop() { S.spaceWanted = false; this.spaceMix(0, 0, 0); },
+  // 매 프레임 호출 — spaceK(진공 드론·심박), plasmaK(재진입 로어·스파크)
+  spaceMix(spaceK, plasmaK, slowK) {
+    if (!this.ready || !this.ctx || !this.spaceDrone) return;
+    const s = clamp(spaceK || 0, 0, 1), p = clamp(plasmaK || 0, 0, 1);
+    if (Math.abs(s - this._spaceMixLast.s) < 0.012 && Math.abs(p - this._spaceMixLast.p) < 0.012) return;
+    this._spaceMixLast.s = s; this._spaceMixLast.p = p;
+    const t = this.ctx.currentTime;
+    try {
+      this.spaceDrone.bus.gain.setTargetAtTime(s * 0.50, t, 0.25);
+      this.heart.bus.gain.setTargetAtTime(s * 0.95 * (1 - 0.35 * clamp(slowK || 0, 0, 1)), t, 0.3);
+      this.plasma.bus.gain.setTargetAtTime(p * 0.62, t, 0.12);
+      this.crackle.bus.gain.setTargetAtTime(Math.pow(p, 1.5) * 0.52, t, 0.1);
+    } catch (e) { S.errors++; }
+  },
+
+  // ---- v4.0 소닉붐: 0.15초 정적(마스터 덕킹) → 깊은 서브 드롭 + 파열 트랜지언트 + 리버브 테일
+  sonicBoom() {
+    if (!this._ensure()) return false;
+    this.unlock();
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    try {
+      const base = this.muted ? 0 : 1;
+      const mg = this.master.gain;
+      try {
+        mg.cancelScheduledValues(t);
+        mg.setValueAtTime(base, t);
+        mg.linearRampToValueAtTime(base * 0.02, t + 0.025);
+        mg.setValueAtTime(base * 0.02, t + 0.155);
+        mg.linearRampToValueAtTime(base, t + 0.215);
+      } catch (e) {}
+      const tb = t + 0.16;
+      this._duckWet(Math.min(0.85, WET_OUT + 0.4), 1.6);
+      this._subThump({ t: tb, f0: 110, f1: 24, dur: 1.15, gain: 0.62 });
+      this._subThump({ t: tb + 0.005, f0: 70, f1: 18, dur: 0.75, gain: 0.34 });
+      this._noiseBurst({ t: tb, dur: 0.42, type: 'white', ftype: 'lowpass', f0: 5200, f1: 110, q: 0.6, gain: 0.55, attack: 0.004 });
+      this._noiseBurst({ t: tb, dur: 0.085, type: 'white', ftype: 'highpass', f0: 2600, f1: 1800, q: 0.8, gain: 0.34, attack: 0.002 });
+      this._noiseBurst({ t: tb + 0.02, dur: 1.5, type: 'brown', ftype: 'lowpass', f0: 150, f1: 40, q: 0.5, gain: 0.42 });
+      this._subThump({ t: tb + 0.13, f0: 88, f1: 22, dur: 0.9, gain: 0.30 });
+      this._noiseBurst({ t: tb + 0.125, dur: 0.3, type: 'white', ftype: 'lowpass', f0: 2400, f1: 110, q: 0.6, gain: 0.24, attack: 0.004 });
+      S.sonicBooms++;
+      S.lastSonic = { at: Date.now(), duck: 0.155, boomT: 0.16 };
+    } catch (e) { S.errors++; }
+    return true;
+  },
+
+  // ---- v4.0 공중 링 통과: 콤보에 따라 피치가 올라가는 맑은 벨 아르페지오
+  ringChime(combo) {
+    if (!this._ensure()) return;
+    this.unlock();
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    try {
+      const c = Math.max(1, combo | 0);
+      const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      const step = scale[Math.min(c - 1, scale.length - 1)];
+      const base = 659.25 * Math.pow(2, step / 12);
+      const notes = [base, base * Math.pow(2, 4 / 12), base * Math.pow(2, 7 / 12), base * 2];
+      for (let i = 0; i < notes.length; i++) {
+        this._bell({ t: t + i * 0.055, f0: notes[i], dur: 0.55 + 0.1 * i, gain: 0.058 + 0.006 * i });
+        this._tone({ t: t + i * 0.055, f0: notes[i] * 2, dur: 0.28, gain: 0.014, type: 'sine', attack: 0.012 });
+      }
+      this._noiseBurst({ t: t + 0.02, dur: 0.22, type: 'white', ftype: 'highpass', f0: 6000, f1: 9000, q: 0.7, gain: 0.03, attack: 0.02 });
+      S.ringChimes++; S.lastRing = { combo: c, base: +base.toFixed(1), at: Date.now() };
+    } catch (e) { S.errors++; }
+  },
+
+  // ---- v4.0 우주 해금 팡파르: 상승 신스 아르페지오 + 리저 + 알림 벨
+  unlockFanfare() {
+    if (!this._ensure()) return;
+    this.unlock();
+    const ctx = this.ctx, t = ctx.currentTime + 0.02;
+    try {
+      this._duckWet(Math.min(0.7, WET_OUT + 0.25), 1.2);
+      this._noiseBurst({ t, dur: 0.75, type: 'white', ftype: 'bandpass', f0: 500, f1: 6500, q: 1.1, gain: 0.12, attack: 0.25, sweep: 0.95 });
+      this._subThump({ t: t + 0.62, f0: 130, f1: 42, dur: 0.45, gain: 0.32 });
+      const seq = [329.63, 415.3, 523.25, 659.25, 830.61, 1046.5, 1318.51];
+      for (let i = 0; i < seq.length; i++) {
+        const tt = t + 0.08 + i * 0.075;
+        this._tone({ t: tt, f0: seq[i], dur: 0.34, gain: 0.085, type: 'sawtooth', lp: 2400 + i * 350, attack: 0.008 });
+        this._tone({ t: tt, f0: seq[i] * 2, dur: 0.26, gain: 0.03, type: 'triangle', attack: 0.006 });
+        this._bell({ t: tt + 0.01, f0: seq[i] * 2, dur: 0.42, gain: 0.022 });
+      }
+      this._bell({ t: t + 0.68, f0: 1568.0, dur: 1.3, gain: 0.06 });
+      this._bell({ t: t + 0.68, f0: 1046.5, dur: 1.5, gain: 0.05 });
+      S.unlocks++;
+    } catch (e) { S.errors++; }
   },
 
   // ---- 사용자 제스처 unlock
@@ -473,7 +640,17 @@ export const AudioEngine = {
         // 짧은 코믹 아픔 리액션 톤 (부드러운 하강)
         this._tone({ t: t + 0.16, f0: 330, f1: 150, dur: 0.28, gain: 0.07, type: 'triangle', lp: 900, vib: 10, vibDepth: 10, attack: 0.03 });
       }
-      S.lastSplash = { tier, speedK: +speedK.toFixed(2), heightK: +heightK.toFixed(2), tall: +tall.toFixed(2), bellyflop: !!o.bellyflop, backflop: !!o.backflop, diffDeg: o.diffDeg, grains, slow, at: Date.now() };
+      // v4.0 우주 수증기 폭발 입수 — 뜨거운 "치이이이이익~"(고역 밴드패스 히스 + 보일링 기포) 레이어 결합
+      if (o.steam) {
+        this._noiseBurst({ t: t + 0.07, dur: 0.20, type: 'white', ftype: 'bandpass', f0: 8200, f1: 5200, q: 1.4, gain: 0.21, attack: 0.004 });
+        this._noiseBurst({ t: t + 0.02, dur: 1.9 + 0.5 * tall, type: 'white', ftype: 'bandpass', f0: 6800, f1: 2900, q: 0.75, gain: 0.16, attack: 0.012, sweep: 0.8 });
+        this._noiseBurst({ t: t + 0.05, dur: 1.25, type: 'white', ftype: 'highpass', f0: 5200, f1: 4200, q: 0.9, gain: 0.085 });
+        this._sprayGrains({ t: t + 0.04, count: 26, fMin: 3800, fMax: 7600, dur: 1.35, gain: 0.028, maxDur: 0.035 });
+        this._bubbleBlips({ t: t + 0.08, count: 26, fMin: 420, fMax: 1500, dur: 1.6, gain: 0.05 });
+        this._noiseBurst({ t: t + 0.10, dur: 1.6 + 0.4 * tall, type: 'pink', ftype: 'bandpass', f0: 3600, f1: 1800, q: 0.6, gain: 0.05 });
+        S.steams++;
+      }
+      S.lastSplash = { tier, speedK: +speedK.toFixed(2), heightK: +heightK.toFixed(2), tall: +tall.toFixed(2), bellyflop: !!o.bellyflop, backflop: !!o.backflop, diffDeg: o.diffDeg, grains, slow, steam: !!o.steam, at: Date.now() };
       S.splashes.push(S.lastSplash); if (S.splashes.length > 30) S.splashes.shift();
     } catch (e) { S.errors++; }
   },
@@ -555,7 +732,7 @@ export const AudioEngine = {
   },
 
   // ---- 검증/디버그용
-  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn }; },
+  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, lastSonic: S.lastSonic, lastRing: S.lastRing }; },
   info() {
     let windGain = 0, windFreq = 0, masterGain = 0, muffleFreq = 0, ctxState = 'none';
     let wetGain = 0, dryGain = 0, revSend = 0, irLen = 0, hasConv = false, convolverBuf = false;
@@ -577,7 +754,18 @@ export const AudioEngine = {
         };
       }
     } catch (e) {}
+    let space = null;
+    try {
+      if (this.ctx && this.spaceDrone) {
+        space = {
+          droneGain: +this.spaceDrone.bus.gain.value.toFixed(4), heartGain: +this.heart.bus.gain.value.toFixed(4),
+          plasmaGain: +this.plasma.bus.gain.value.toFixed(4), crackleGain: +this.crackle.bus.gain.value.toFixed(4),
+          built: !!(this.spaceDrone && this.heart && this.plasma && this.crackle),
+          wanted: !!S.spaceWanted, mixLast: { s: this._spaceMixLast.s, p: this._spaceMixLast.p }
+        };
+      }
+    } catch (e) {}
     return { ready: this.ready, ctxState, muted: this.muted, unlocked: this.unlocked, windGain, windFreq, masterGain, muffleFreq,
-      reverb: { hasConv, convolverBuf, irLen, wetGain, dryGain, revSend }, slowK: this._slowK, layers, stats: this.stats() };
+      reverb: { hasConv, convolverBuf, irLen, wetGain, dryGain, revSend }, slowK: this._slowK, layers, space, stats: this.stats() };
   }
 };

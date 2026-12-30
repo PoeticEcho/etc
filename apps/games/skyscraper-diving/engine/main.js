@@ -1,9 +1,10 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.1 — main.js
+   스카이스크래퍼 다이빙 v4.0 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
+   (v4.0: 히든 우주 해금 이스터에그(850m 빠른 2회 상승 / 더블탭) · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
@@ -24,6 +25,11 @@ import {
   GFX_STEPS, GFX_ADAPT, GFX_UI, POST, gfxToast
 } from './gfx.js';
 import { AudioEngine } from './audio.js';
+import {
+  initSpace, buildSpaceWorld, setupRings, resetSpaceState, updateSpace, setSpaceMode,
+  isSpaceUnlocked, markSpaceUnlocked, onSpaceEntry, onSpaceResult, spaceInfo, setSpaceSyncHook
+} from './space.js';
+import { loadRecords, RECORDS } from './records.js';
 
 // ------------------------------------------------------------------ DOM 참조
 const wrapper = document.getElementById('canvasWrapper');
@@ -68,7 +74,26 @@ Object.assign(UI, {
   resBadge: document.getElementById('resBadge'),
   resAngle: document.getElementById('res-angle'),
   resDepth: document.getElementById('res-depth'),
-  slowBadge: document.getElementById('slowBadge')
+  slowBadge: document.getElementById('slowBadge'),
+  // v4.0 우주 모드 UI
+  btnSpace: document.getElementById('btn-space-toggle'),
+  spaceState: document.getElementById('space-state'),
+  spaceBanner: document.getElementById('spaceBanner'),
+  spaceFlash: document.getElementById('spaceFlash'),
+  boomFlash: document.getElementById('boomFlash'),
+  boomBanner: document.getElementById('boomBanner'),
+  ringToast: document.getElementById('ringToast'),
+  hudSpace: document.getElementById('hud-space'),
+  hudMach: document.getElementById('hud-mach'),
+  hudHeatLbl: document.getElementById('hud-heat-lbl'),
+  hudHeatGauge: document.getElementById('heat-gauge'),
+  hudReentry: document.getElementById('hud-reentry'),
+  hudRingsRow: document.getElementById('hud-rings-row'),
+  hudRings: document.getElementById('hud-rings'),
+  resRecords: document.getElementById('res-records'),
+  resBonus: document.getElementById('res-bonus'),
+  resRings: document.getElementById('res-rings'),
+  resRingBonus: document.getElementById('res-ringbonus')
 });
 S.gameRef = game;
 
@@ -90,6 +115,108 @@ function syncSlowUI() {
   UI.btnSlow.title = on ? '저속모드 켜짐 (슬로우모션) — 누르면 정상 속도' : '정상 속도 — 누르면 저속모드';
 }
 HOOKS.syncSlowUI = syncSlowUI;
+
+// ------------------------------------------------------------------ v4.0 우주 모드 UI · 해금 이스터에그
+function syncSpaceUI() {
+  const unlocked = isSpaceUnlocked();
+  if (UI.btnSpace) {
+    UI.btnSpace.classList.toggle('hidden', !unlocked);
+    UI.btnSpace.classList.toggle('on', !!game.spaceMode);
+    UI.btnSpace.setAttribute('aria-pressed', game.spaceMode ? 'true' : 'false');
+    UI.btnSpace.title = game.spaceMode ? '우주 모드 ON (100km 카르만 라인) — 누르면 지구 모드' : '우주 모드 OFF — 누르면 우주(100km)로';
+  }
+  if (UI.spaceState) UI.spaceState.innerText = game.spaceMode ? 'ON' : 'OFF';
+  if (UI.inpHeight) UI.inpHeight.disabled = !!game.spaceMode;
+  if (UI.lblHeight) UI.lblHeight.innerText = game.spaceMode ? '🚀 우주 100km' : (UI.inpHeight ? UI.inpHeight.value + 'm' : '');
+}
+setSpaceSyncHook(syncSpaceUI);
+
+const SPACE_SEQ = { active: false, timers: [], hideT: 0 };
+// ---- v4.0 DOM 연출 트윈 (CSS 키프레임 대신 rAF 기반 인라인 스타일 — 헤드리스에서도 확실히 보이게)
+const TW = [];
+function tweenEl(el, dur, fn, done) {
+  if (!el) return;
+  for (let i = TW.length - 1; i >= 0; i--) if (TW[i].el === el) TW.splice(i, 1);
+  TW.push({ el, t0: performance.now(), dur, fn, done });
+  fn(el, 0);
+}
+function updateTweens(now) {
+  for (let i = TW.length - 1; i >= 0; i--) {
+    const tw = TW[i]; const u = clamp((now - tw.t0) / tw.dur, 0, 1);
+    tw.fn(tw.el, u);
+    if (u >= 1) { TW.splice(i, 1); if (tw.done) tw.done(tw.el); }
+  }
+}
+function tweenBoomFlash() {
+  const el = UI.boomFlash; if (!el) return;
+  el.classList.add('on');
+  tweenEl(el, 640, (e, u) => {
+    const op = u < 0.12 ? u / 0.12 : Math.max(0, 1 - (u - 0.12) / 0.88);
+    e.style.opacity = op.toFixed(3);
+    e.style.transform = 'scale(' + (0.62 + 1.13 * (1 - Math.pow(1 - u, 2))).toFixed(3) + ')';
+  }, (e) => { e.style.opacity = '0'; e.style.transform = ''; e.classList.remove('on'); });
+}
+function tweenBoomBanner() {
+  const el = UI.boomBanner; if (!el) return;
+  el.classList.add('show');
+  tweenEl(el, 1300, (e, u) => {
+    let op = 1, sc = 1;
+    if (u < 0.12) { op = u / 0.12; sc = 0.55 + 0.59 * (u / 0.12); }
+    else if (u < 0.24) sc = 1.14 - 0.14 * ((u - 0.12) / 0.12);
+    if (u > 0.72) op = Math.max(0, 1 - (u - 0.72) / 0.28);
+    e.style.opacity = op.toFixed(3);
+    e.style.transform = 'translateX(-50%) scale(' + sc.toFixed(3) + ')';
+  }, (e) => { e.style.opacity = '0'; e.style.transform = ''; e.classList.remove('show'); });
+}
+function tweenRingToast(text) {
+  const el = UI.ringToast; if (!el) return;
+  el.textContent = text; el.classList.add('show');
+  tweenEl(el, 1000, (e, u) => {
+    let op = 1, sc = 1, ty = 0;
+    if (u < 0.14) { op = u / 0.14; sc = 0.6 + 0.52 * (u / 0.14); }
+    else if (u < 0.28) sc = 1.12 - 0.12 * ((u - 0.14) / 0.14);
+    if (u > 0.7) { op = Math.max(0, 1 - (u - 0.7) / 0.3); ty = -14 * ((u - 0.7) / 0.3); }
+    e.style.opacity = op.toFixed(3);
+    e.style.transform = 'translateX(-50%) scale(' + sc.toFixed(3) + ') translateY(' + ty.toFixed(1) + 'px)';
+  }, (e) => { e.style.opacity = '0'; e.style.transform = ''; e.classList.remove('show'); });
+}
+function tweenSpaceFlash() {
+  const el = UI.spaceFlash; if (!el) return;
+  el.classList.add('on');
+  tweenEl(el, 900, (e, u) => {
+    const op = u < 0.12 ? u / 0.12 : Math.max(0, 1 - (u - 0.12) / 0.88);
+    e.style.opacity = op.toFixed(3);
+  }, (e) => { e.style.opacity = '0'; e.classList.remove('on'); });
+}
+function showSpaceBanner(text, holdMs) {
+  const bn = UI.spaceBanner; if (!bn) return;
+  bn.textContent = text; bn.classList.add('show');
+  bn.style.opacity = '1'; bn.style.transform = 'translate(-50%,-50%) scale(1)';
+  clearTimeout(SPACE_SEQ.hideT);
+  if (holdMs) SPACE_SEQ.hideT = setTimeout(() => { bn.classList.remove('show'); bn.style.opacity = '0'; bn.style.transform = 'translate(-50%,-50%) scale(.82)'; }, holdMs);
+}
+HOOKS.domBoom = () => { try { tweenBoomFlash(); tweenBoomBanner(); } catch (e) {} };
+HOOKS.domRingToast = (text) => { try { tweenRingToast(text); } catch (e) {} };
+
+function startUnlockSequence() {
+  if (SPACE_SEQ.active || isSpaceUnlocked()) return;
+  SPACE_SEQ.active = true;
+  markSpaceUnlocked();
+  try { AudioEngine.unlock(); } catch (e) {}
+  let n = 3;
+  showSpaceBanner(String(n));
+  const tick = setInterval(() => {
+    n--;
+    if (n > 0) { showSpaceBanner(String(n)); return; }
+    clearInterval(tick);
+    SPACE_SEQ.active = false;
+    tweenSpaceFlash();
+    showSpaceBanner('🚀 ORBIT UNLOCKED! 카르만 라인 돌파!', 2300);
+    try { AudioEngine.unlockFanfare(); } catch (e) {}
+    syncSpaceUI();
+    setSpaceMode(true);
+  }, 340);
+}
 
 // ------------------------------------------------------------------ 사운드 버튼 UI
 function syncSoundUI(muted) {
@@ -199,6 +326,7 @@ function boot3D() {
   initSplash3();
   buildLandmarks();
   initPost();
+  initSpace();
 
   W3D.ok = true;
   gfxInitUI();
@@ -233,12 +361,15 @@ HOOKS.onReset = (full) => {
   AudioEngine.stopWind();
   if (full) AudioEngine.underwater(false);
   syncSlowUI();
+  resetSpaceState();
+  syncSpaceUI();
 };
 HOOKS.onReset3D = (H) => {
-  buildWorld(H, false);
+  if (game.spaceMode) buildSpaceWorld(H); else buildWorld(H, false);
   CAM.shake = 0;
   CAM.init = false;
   if (S.waterUni) { S.waterUni.uSplashT.value = -100; }
+  setupRings(H);
   updateDiver3(0.016);
 };
 HOOKS.onStartDive3D = () => { CAM.shake = 0; };
@@ -251,7 +382,10 @@ HOOKS.onEntry3D = (splashSize, isRip) => {
   CAM.shake = 0.22 + splashSize * 0.0022;
   SPLASH.x = wx; SPLASH.z = 0; SPLASH.entered = true;
   spawnSplash3(wx, 0, splashSize, isRip);
+  onSpaceEntry(wx, splashSize, isRip);
 };
+HOOKS.onSpaceResult = onSpaceResult;
+HOOKS.updateSpace = updateSpace;
 HOOKS.onSurface = () => {
   CAM.init = false; CAM.shake = 0;
   if (W3D.ok) {
@@ -259,7 +393,7 @@ HOOKS.onSurface = () => {
     if (S.waterUni) { S.waterUni.uSplashPos.value.set(wx, 0, 0); S.waterUni.uSplashT.value = S.animT || 0; }
   }
 };
-HOOKS.audioDiveStart = () => { AudioEngine.unlock(); AudioEngine.startWind(); };
+HOOKS.audioDiveStart = () => { AudioEngine.unlock(); AudioEngine.startWind(); if (game.spaceMode) AudioEngine.spaceStart(); };
 HOOKS.audioWhoosh = (k, kind) => { AudioEngine.whoosh(k, kind, game.slowMotion); };
 HOOKS.audioSplash = (opts) => { AudioEngine.splash(opts); };
 HOOKS.audioUnderwater = (on) => { AudioEngine.underwater(on); };
@@ -281,9 +415,16 @@ function updateCamera3(rawDt) {
   const aspK = camera.aspect < 1.15 ? clamp((1.15 - camera.aspect) * 38, 0, 26) : 0;   // 세로 화면(모바일)은 좌우 시야 확보
   if (st === 'ready') {
     const rootY = H + 0.945;
-    px = dwx - 4.0; py = rootY + 1.6; pz = 10.5;
-    tx = dwx + 1.0; ty = rootY + 1.6 + 0.915; tz = 0;
-    fovT = 54 + aspK;
+    if (game.spaceMode) {
+      // v4.0 우주 타이틀: 우주왕복선(열린 화물칸·플랫폼) + 도약 자세의 다이버 + 지구 곡면·달·토성
+      px = dwx + 3.0; py = rootY + 3.2; pz = 17.2;
+      tx = dwx - 6.2; ty = rootY + 0.75; tz = -2.2;
+      fovT = 56 + aspK;
+    } else {
+      px = dwx - 4.0; py = rootY + 1.6; pz = 10.5;
+      tx = dwx + 1.0; ty = rootY + 1.6 + 0.915; tz = 0;
+      fovT = 54 + aspK;
+    }
   } else if (st === 'diving') {
     px = dwx - 5.9 - spK * 1.5; py = dwy + 1.75 + spK * 0.6; pz = 10.4 + spK * 2.2;
     tx = dwx + 0.9; ty = dwy - 0.2 - spK * 0.45; tz = 0;
@@ -414,6 +555,44 @@ function bindInputs() {
   window.addEventListener('touchmove', handleInputMove, { passive: false });
 
   UI.inpHeight.addEventListener('input', () => { if (game.state === 'ready') resetGame(false); });
+  // v4.0 이스터에그 (1): 높이 슬라이더를 850m까지 1.8초 안에 2번 이상 빠르게 올림
+  let topHits = [];
+  UI.inpHeight.addEventListener('input', () => {
+    const v = parseInt(UI.inpHeight.value, 10);
+    if (v >= 850 && game.state === 'ready' && !isSpaceUnlocked()) {
+      const now = performance.now();
+      topHits = topHits.filter(t => now - t <= 1900);
+      topHits.push(now);
+      if (topHits.length >= 2) { topHits = []; startUnlockSequence(); }
+    }
+  });
+  // v4.0 이스터에그 (2): 높이 숫자 표시 또는 슬라이더 끝 828 부르즈 라벨 더블탭/더블클릭 (850m 근거리)
+  const dblTargets = [UI.lblHeight, document.querySelector('.ticks span:last-child')].filter(Boolean);
+  for (const el of dblTargets) {
+    el.style.cursor = 'pointer';
+    el.addEventListener('dblclick', (e) => {
+      const v = parseInt(UI.inpHeight.value, 10);
+      if (v >= 840 && game.state === 'ready' && !isSpaceUnlocked()) { e.preventDefault(); startUnlockSequence(); }
+    });
+    let lastTap = 0;
+    el.addEventListener('pointerup', (e) => {
+      const now = performance.now();
+      if (now - lastTap < 430) {
+        lastTap = 0;
+        const v = parseInt(UI.inpHeight.value, 10);
+        if (v >= 840 && game.state === 'ready' && !isSpaceUnlocked()) { e.preventDefault(); startUnlockSequence(); }
+      } else lastTap = now;
+    });
+  }
+  if (UI.btnSpace) {
+    UI.btnSpace.addEventListener('pointerdown', (e) => e.stopPropagation());
+    UI.btnSpace.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { AudioEngine.unlock(); } catch (err) {}
+      setSpaceMode(!game.spaceMode);
+      try { UI.btnSpace.blur(); } catch (err) {}
+    });
+  }
   UI.inpJump.addEventListener('input', updateLabels);
   UI.inpRun.addEventListener('input', updateLabels);
   UI.inpRotSkill.addEventListener('input', updateLabels);
@@ -448,13 +627,17 @@ function frame(now) {
   requestAnimationFrame(frame);
   const rawDt = Math.min(0.1, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
   lastNow = now;
+  try { updateTweens(now); } catch (e) {}
   if (HOLD_RENDER) { if (W3D.ok) render3D(0); return; }   // v3.0 검증용: 시뮬레이션 정지 상태를 rAF로 계속 표시
   if (!PAUSE_RENDER) updateSlowSplash(rawDt);   // 자동 입수 슬로우모션
   if (!PAUSE_RENDER) update(rawDt);             // 물리 (프레임당 timeScale)
   // 사운드: 낙하 바람 실시간 (속도 연동 · v3.1 저속모드에선 묵직하게 감속)
   try {
     const spd = Math.abs(game.diver.vy);
-    AudioEngine.updateWind(clamp((spd - 6) / 100, 0, 1), rawDt, game.state === 'diving', game.slowMotion ? 1 : 0);
+    // v4.0: 우주 진공에서는 바람을 거의 지우고 대기권에 들어오며 점차 되살린다
+    const spS = S.space;
+    const windK = (game.spaceMode && spS?.ready) ? clamp(1 - (spS.wSpace * 0.97 + spS.wReentry * 0.5 + spS.wStrato * 0.12), 0, 1) : 1;
+    AudioEngine.updateWind(clamp((spd - 6) / 100, 0, 1) * windK, rawDt, game.state === 'diving', game.slowMotion ? 1 : 0);
   } catch (e) {}
   if (W3D.ok && !PAUSE_RENDER) render3D(rawDt);
 }
@@ -465,17 +648,33 @@ function init() {
   boot3D();
   initSoundButton();
   bindInputs();
+  loadRecords();
+  try {
+    const qp = new URLSearchParams(location.search || '');
+    if (qp.get('space') === '1') { markSpaceUnlocked(); game.spaceMode = true; }
+  } catch (e) {}
   resetGame(false);
   syncSlowUI();
+  syncSpaceUI();
   lastNow = performance.now();
   requestAnimationFrame(frame);
 }
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v3.1',
+  version: 'v4.0',
   get game() { return game; }, P,
   GFX,
+  // v4.0 우주 모드 검증 핸들
+  spaceInfo: () => spaceInfo(),
+  space: () => spaceInfo(),
+  domBoom: () => { if (HOOKS.domBoom) HOOKS.domBoom(); },
+  domRingToast: (text) => { if (HOOKS.domRingToast) HOOKS.domRingToast(text || '🎯 RING'); },
+  unlockSpace: (enter) => { markSpaceUnlocked(); syncSpaceUI(); if (enter !== false) setSpaceMode(true); return { unlocked: isSpaceUnlocked(), spaceMode: !!game.spaceMode }; },
+  spaceMode: (on) => { setSpaceMode(!!on); return !!game.spaceMode; },
+  unlocked: () => isSpaceUnlocked(),
+  records: () => ({ bestScore: +RECORDS.bestScore.toFixed(2), bestMach: +RECORDS.bestMach.toFixed(2), maxSpin: +(RECORDS.maxSpin || 0).toFixed(2), maxRingCombo: RECORDS.maxRingCombo }),
+  clearRecords: () => { try { localStorage.removeItem('skyscraper-diving-records-v1'); } catch (e) {} RECORDS.bestScore = 0; RECORDS.bestMach = 0; RECORDS.maxSpin = 0; RECORDS.maxRingCombo = 0; },
   gfx: {
     keys: GFX_KEYS, meta: GFX_META, steps: GFX_STEPS, state: GFX, adapt: GFX_ADAPT,
     all: gfxAll, recommended: gfxRecommended, recompute: gfxRecompute, apply: gfxApply,
@@ -503,7 +702,7 @@ window.__sky = {
   reset: (full) => resetGame(full !== false),
   setHeight: (m) => { UI.inpHeight.value = String(m); if (game.state === 'ready') resetGame(false); },
   tuck: (on) => { game.input.isTouching = !!on; },
-  cam: () => (W3D.ok ? { x: +RT.camera.position.x.toFixed(2), y: +RT.camera.position.y.toFixed(2), z: +RT.camera.position.z.toFixed(2), fov: +RT.camera.fov.toFixed(1) } : null),
+  cam: () => (W3D.ok ? { x: +RT.camera.position.x.toFixed(2), y: +RT.camera.position.y.toFixed(2), z: +RT.camera.position.z.toFixed(2), fov: +RT.camera.fov.toFixed(1), shake: +(CAM.shake || 0).toFixed(2) } : null),
   water: () => (W3D.ok ? { splashT: S.waterUni.uSplashT.value, reflK: S.waterUni.uReflK.value, camUnder: S.waterUni.uCamUnder.value, time: +S.time.toFixed(2) } : null),
   renderNow: () => { if (W3D.ok) render3D(0.016); },
   renderOnly: () => { if (W3D.ok) renderMain(); },
@@ -545,6 +744,12 @@ window.__sky = {
     underwater: (on) => AudioEngine.underwater(!!on),
     surface: () => AudioEngine.surface(),
     result: (mood, isRip, belly) => AudioEngine.result(mood || 'happy', !!isRip, !!belly),
+    ringChime: (combo) => AudioEngine.ringChime(combo == null ? 1 : combo),
+    sonicBoom: () => AudioEngine.sonicBoom(),
+    unlockFanfare: () => AudioEngine.unlockFanfare(),
+    spaceMix: (s, p, sl) => AudioEngine.spaceMix(s, p, sl),
+    spaceStart: () => AudioEngine.spaceStart(),
+    spaceStop: () => AudioEngine.spaceStop(),
     info: () => AudioEngine.info(),
     stats: () => AudioEngine.stats()
   },

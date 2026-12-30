@@ -454,7 +454,8 @@ export function updateAirCut(dt) {
     AIR.overlay.style.opacity = o.toFixed(3);
   }
 
-  const targetOpacity = st === 'diving' ? smoothstep(0.02, 0.42, speedK) * (0.80 + AIR.cloudK * 0.5) : 0;
+  const plasmaK = (S.space && S.space.plasmaK) ? S.space.plasmaK : 0;
+  const targetOpacity = st === 'diving' ? smoothstep(0.02, 0.42, speedK) * (0.80 + AIR.cloudK * 0.5) * (1 - 0.62 * plasmaK) : 0;
   AIR.opacity = damp(AIR.opacity, targetOpacity, 7, dtt);
   const ribTarget = st === 'diving' ? smoothstep(0.05, 0.5, speedK) : 0;
   AIR.ribStrength = damp(AIR.ribStrength, ribTarget, 6, dtt);

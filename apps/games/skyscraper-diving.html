@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
-  <!-- v3.1 — Three.js 모듈 분리(engine/*.js) · 실사 비주얼 · 공기 가르는 낙하 VFX · Web Audio 절차적 SFX(리버브·물방울 그레인) · 저속모드 기본 ON · 입수각 판정 수정 · 손가락/체형 마감 -->
+  <!-- v4.0 — 히든 우주 모드(100km 카르만 라인→재진입→성층권→도심) · 우주왕복선 · 소닉붐 응축 원뿔 · 재진입 플라즈마 · 수증기 입수 · 공중 링 · 최고 기록 -->
   <!-- SEO & Primary Meta Tags -->
-  <meta name="description" content="850m 초고층 빌딩에서의 아찔한 낙하 물리 시뮬레이션 인터랙티브 웹 게임" />
+  <meta name="description" content="850m 초고층 빌딩에서의 아찔한 낙하 물리 시뮬레이션 인터랙티브 웹 게임 — 히든 우주 모드(100km 카르만 라인→재진입→소닉붐) 포함" />
   <meta name="keywords" content="스카이스크래퍼 다이빙, HTML5 게임, 3D 게임, 물리 시뮬레이터, 웹게임" />
   <meta name="author" content="Interactive Web Apps Collection" />
 
@@ -109,6 +109,52 @@
     #hud-rot{font-weight:900; color:#fff;}
     #depth-gauge-container{margin-top:6px; width:100%; height:6px; background:#334155; border-radius:999px; overflow:hidden;}
     #depth-gauge{height:100%; width:0%; background:linear-gradient(90deg,#38bdf8,#3b82f6); border-radius:999px; transition:width .075s linear;}
+
+    /* ---------- v4.0 우주 모드 HUD (MACH · HEAT · RE-ENTRY) ---------- */
+    #hud-space{margin-top:4px; padding-top:4px; border-top:1px solid rgba(148,163,184,.28);}
+    #hud-mach{font-weight:900; color:#f0abfc;}
+    #hud-heat-lbl{font-weight:900; color:#fdba74;}
+    #heat-gauge-container{margin-top:3px; width:100%; height:5px; background:#3b1f1f; border-radius:999px; overflow:hidden;}
+    #heat-gauge{height:100%; width:0%; background:linear-gradient(90deg,#fbbf24,#fb923c,#ef4444,#fde047); border-radius:999px; transition:width .08s linear;}
+    .hud-reentry{margin-top:5px; text-align:center; font-size:10px; font-weight:900; color:#fff; background:linear-gradient(90deg,#dc2626,#f97316,#dc2626); border-radius:6px; padding:2px 4px 1px; letter-spacing:.05em; opacity:0; transform:scale(.9); transition:opacity .15s, transform .15s; white-space:nowrap;}
+    .hud-reentry.show{opacity:1; transform:scale(1); animation:reentryPulse .5s ease-in-out infinite alternate;}
+    @keyframes reentryPulse{from{box-shadow:0 0 0 rgba(249,115,22,0);} to{box-shadow:0 0 11px rgba(249,115,22,.95);}}
+
+    /* ---------- v4.0 우주 모드 토글 (높이 패널) ---------- */
+    .space-toggle{display:flex; align-items:center; gap:6px; width:100%; min-height:30px; padding:0 10px; border-radius:11px; border:1.3px solid rgba(147,197,253,.45); background:linear-gradient(90deg,rgba(30,58,138,.55),rgba(76,29,149,.55)); color:#dbeafe; font-size:12px; font-weight:800; letter-spacing:.02em; transition:transform .1s, box-shadow .2s;}
+    .space-toggle:active{transform:scale(.98);}
+    .space-toggle .st-ic{font-size:14px; line-height:1;}
+    .space-toggle .st-lbl{flex:1; text-align:left; white-space:nowrap;}
+    .space-toggle .st-state{font-size:10px; font-weight:900; padding:2px 8px 1px; border-radius:999px; background:rgba(15,23,42,.72); color:#93c5fd; letter-spacing:.06em;}
+    .space-toggle.on{border-color:#f9a8d4; background:linear-gradient(90deg,#4c1d95,#7c3aed 55%,#c026d3); color:#fff; box-shadow:0 0 15px rgba(192,38,211,.5);}
+    .space-toggle.on .st-state{background:#fde047; color:#3b1f00;}
+
+    /* ---------- v4.0 우주 연출 오버레이 ---------- */
+    #spaceFlash{position:absolute; inset:0; z-index:26; pointer-events:none; opacity:0;
+      background:radial-gradient(circle at 50% 46%, rgba(225,248,255,.98) 0%, rgba(140,200,255,.86) 34%, rgba(190,120,255,.5) 62%, rgba(120,80,255,0) 86%);}
+    #spaceFlash.on{animation:spaceFlash .85s ease-out 1;}
+    @keyframes spaceFlash{0%{opacity:0;} 12%{opacity:1;} 100%{opacity:0;}}
+    #boomFlash{position:absolute; inset:0; z-index:25; pointer-events:none; opacity:0;
+      background:radial-gradient(circle at 50% 46%, rgba(255,255,255,0) 0%, rgba(255,255,255,0) 24%, rgba(255,250,235,.95) 29%, rgba(255,238,205,.55) 33%, rgba(255,255,255,0) 42%), linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 30%, rgba(255,255,255,0) 70%, rgba(255,255,255,.10));}
+    #boomFlash.on{animation:boomRing .58s ease-out 1;}
+    @keyframes boomRing{0%{opacity:0; transform:scale(.62);} 10%{opacity:1;} 100%{opacity:0; transform:scale(1.75);}}
+    .space-banner{position:absolute; left:50%; top:40%; transform:translate(-50%,-50%) scale(.82); z-index:36; max-width:calc(100% - 24px); text-align:center; pointer-events:none; opacity:0; transition:opacity .18s, transform .18s;
+      font-family:'Jua','Noto Sans KR',sans-serif; font-size:clamp(26px, 4.6vw, 52px); line-height:1.12; color:#fff; letter-spacing:.02em; white-space:nowrap;
+      text-shadow:0 0 18px rgba(120,190,255,.95), 0 0 42px rgba(180,110,255,.8), 0 3px 6px rgba(0,0,30,.85);}
+    .space-banner.show{opacity:1; transform:translate(-50%,-50%) scale(1);}
+    .boom-banner{position:absolute; left:50%; top:23%; transform:translateX(-50%) scale(.7); z-index:34; pointer-events:none; opacity:0; white-space:nowrap; padding:4px 16px 3px; border-radius:14px;
+      font-family:'Jua','Noto Sans KR',sans-serif; font-size:clamp(20px, 3vw, 34px); font-weight:900; color:#fff4d8; letter-spacing:.04em;
+      background:rgba(64,20,0,.5); border:1.5px solid rgba(255,190,110,.75);
+      text-shadow:0 2px 0 #7c2500, 0 0 14px rgba(255,140,30,1), 0 0 34px rgba(255,80,10,.9), 0 2px 6px rgba(0,0,0,.9);}
+    .boom-banner.show{animation:boomPop 1.25s ease-out 1;}
+    @keyframes boomPop{0%{opacity:0; transform:translateX(-50%) scale(.55);} 12%{opacity:1; transform:translateX(-50%) scale(1.14);} 26%{transform:translateX(-50%) scale(1);} 72%{opacity:1;} 100%{opacity:0; transform:translateX(-50%) scale(1.04);}}
+    .ring-toast{position:absolute; left:50%; top:58px; transform:translateX(-50%) scale(.8); z-index:34; pointer-events:none; opacity:0; white-space:nowrap; padding:4px 13px 3px; border-radius:999px;
+      font-size:14px; font-weight:900; color:#3b2200; background:linear-gradient(180deg,#fff2b0,#ffd24a); border:1.5px solid #fff; box-shadow:0 4px 14px rgba(0,0,0,.35), 0 0 18px rgba(255,210,74,.6);}
+    .ring-toast.show{animation:ringPop .95s ease-out 1;}
+    @keyframes ringPop{0%{opacity:0; transform:translateX(-50%) scale(.6);} 14%{opacity:1; transform:translateX(-50%) scale(1.12);} 28%{transform:translateX(-50%) scale(1);} 70%{opacity:1;} 100%{opacity:0; transform:translateX(-50%) scale(1.02) translateY(-14px);}}
+    .res-record{flex-basis:100%; font-size:10px; font-weight:700; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px;}
+    .res-line{flex-basis:100%; font-size:10.5px; color:#475569; font-weight:600;}
+    .res-line b{color:#2563eb; font-weight:900;}
 
     /* ---------- 액션 버튼(꾹 눌러서 회전) ---------- */
     #action-btn-area{position:absolute; left:0; bottom:0; width:100%; height:33%; z-index:20; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; padding-bottom:26px; cursor:pointer; touch-action:none;
@@ -225,6 +271,16 @@
     /* ---------- 모바일 (세로) ---------- */
     @media (max-width: 767px){
       body{padding:8px 8px 10px; gap:6px;}
+      .space-banner{font-size:clamp(20px, 6.2vw, 34px); white-space:normal; width:calc(100% - 20px);}
+      .boom-banner{font-size:clamp(16px, 4.6vw, 24px);}
+      .ring-toast{font-size:11.5px; top:46px; padding:3px 10px 2px;}
+      .space-toggle{min-height:26px; font-size:11px; border-radius:9px;}
+      .space-toggle .st-ic{font-size:12px;}
+      .space-toggle .st-state{font-size:9px; padding:1px 6px;}
+      .res-record{font-size:8.8px;}
+      .res-line{font-size:9.5px;}
+      #hud-space{margin-top:3px; padding-top:3px;}
+      .hud-reentry{font-size:9px; margin-top:4px;}
       header{min-height:32px; padding-left:42px;}
       h1{font-size:14.5px;}
       .showcase-nav-btn{padding:6px 7px; top:9px; left:8px;}
@@ -326,7 +382,14 @@
           <div class="hud-row"><span>ALTITUDE</span> <span id="hud-alt">850m</span></div>
           <div class="hud-row"><span>SPEED</span> <span id="hud-spd">0.0 km/h</span></div>
           <div class="hud-row"><span>POSE</span> <span id="hud-rot">LAYOUT</span></div>
+          <div class="hud-row" id="hud-rings-row"><span>RINGS</span> <span id="hud-rings">0/0</span></div>
           <div id="depth-gauge-container" class="hidden"><div id="depth-gauge"></div></div>
+          <div id="hud-space" class="hidden">
+            <div class="hud-row"><span>MACH</span> <span id="hud-mach">0.0</span></div>
+            <div class="hud-row"><span>HEAT</span> <span id="hud-heat-lbl">COOL</span></div>
+            <div id="heat-gauge-container"><div id="heat-gauge"></div></div>
+            <div id="hud-reentry" class="hud-reentry">🔥 RE-ENTRY</div>
+          </div>
         </div>
       </div>
 
@@ -353,6 +416,8 @@
           <div class="res-stats">
             <div>입수각 오차: <b id="res-angle">0°</b> <span class="res-crit">· 머리부터 수직=0°</span></div>
             <div>최대 수심: <b id="res-depth">0m</b></div>
+            <div id="res-bonus" class="res-line hidden">🎯 공중 링 <b id="res-rings">0/0</b> · 보너스 <b id="res-ringbonus">+0</b>점</div>
+            <div id="res-records" class="res-record">🏆 최고 0.0점 · Mach 0.0 · 0회전 · 링 0콤보</div>
           </div>
           <button id="btn-replay" type="button">다시 도전하기</button>
         </div>
@@ -360,6 +425,13 @@
 
       <div id="dragHint">화면 드래그로 카메라 이동 가능</div>
       <div id="slowBadge" class="slow-badge" aria-hidden="true"><i></i>SLOW SPLASH</div>
+
+      <!-- v4.0 우주 연출 오버레이 -->
+      <div id="spaceFlash" aria-hidden="true"></div>
+      <div id="boomFlash" aria-hidden="true"></div>
+      <div id="spaceBanner" class="space-banner" aria-live="assertive"></div>
+      <div id="boomBanner" class="boom-banner" aria-live="polite">💥 SONIC BOOM!</div>
+      <div id="ringToast" class="ring-toast" aria-live="polite"></div>
 
       <!-- ✨ 그래픽 효과 패널 (기본 접힘 · 12종 실시간 스위치 + 자동 품질) -->
       <div id="gfxToast" class="gfx-toast" aria-live="polite"></div>
@@ -396,6 +468,11 @@
           <input type="range" id="inp-height" min="10" max="850" step="10" value="100">
           <div class="ticks"><span>10 다이빙대</span><span>93 여신상</span><span>300 에펠</span><span>555 롯데</span><span>828 부르즈</span></div>
         </div>
+
+        <!-- v4.0 히든 우주 모드 토글 (해금 후 영구 노출) -->
+        <button id="btn-space-toggle" class="space-toggle hidden" type="button" aria-pressed="false">
+          <span class="st-ic">🚀</span><span class="st-lbl">우주 모드</span><span class="st-state" id="space-state">OFF</span>
+        </button>
 
         <div class="ctrl-grid">
           <!-- 2. 점프력 -->
@@ -438,7 +515,8 @@
         <div class="tip">
           <strong>💡 플레이 팁</strong>
           꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!<br>
-          🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)
+          🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)<br>
+          🚀 <b>히든 우주 모드</b>: 850m에서 높이를 2번 빠르게 올리거나 높이 숫자를 더블탭!
         </div>
       </div>
 

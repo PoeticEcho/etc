@@ -74,4 +74,43 @@ export const POOL = { cx: 20, cz: 0, r: 30, floorY: -13.45, maxDepthM: 13.0 };
 // 사운드/음소거 저장 키
 export const SOUND_STORE_KEY = 'skyscraper-diving-sound-v1';
 export const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
-export const APP_VERSION = 'v3.1';
+export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
+export const RECORDS_KEY = 'skyscraper-diving-records-v1';
+export const APP_VERSION = 'v4.0';
+
+// ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)
+// 시뮬레이션 낙하 높이 1,500m(3D 미터 그대로 사용) = 표시 고도 100,000m(100km)에서 0m까지 압축 매핑.
+// 기본(정상) 약 10.1초 · 저속모드(0.35×) 약 28.9초 — 답답하지 않은 낙하 템포.
+export const SPACE = {
+  simH: 1500,
+  displayTop: 100000,
+  // [시뮬레이션 3D y(m), 표시 고도(m)] — 오름차순
+  altAnchors: [[0, 0], [860, 12000], [1100, 40000], [1410, 75000], [1500, 100000]],
+  // [표시 고도(m), 마하] — 오름차순. 하강 시 0 → 5.4 피크 → 1.0(소닉붐) → 감속
+  machAnchors: [[0, 0.25], [6000, 0.50], [12000, 0.80], [13200, 0.95], [14000, 1.05], [20000, 2.00], [30000, 3.20], [40000, 4.40], [50000, 5.20], [64000, 5.40], [75000, 4.00], [84000, 2.60], [92000, 1.20], [100000, 0.0]]
+};
+function piecewise(anchors, x) {
+  const n = anchors.length;
+  if (x <= anchors[0][0]) return anchors[0][1];
+  if (x >= anchors[n - 1][0]) return anchors[n - 1][1];
+  for (let i = 0; i < n - 1; i++) {
+    const a = anchors[i], b = anchors[i + 1];
+    if (x >= a[0] && x <= b[0]) { const t = (x - a[0]) / Math.max(1e-9, b[0] - a[0]); return a[1] + (b[1] - a[1]) * t; }
+  }
+  return anchors[n - 1][1];
+}
+export function spaceAltFromY(y) { return clamp(piecewise(SPACE.altAnchors, y), 0, SPACE.displayTop); }
+export function spaceMachFromAlt(a) { return piecewise(SPACE.machAnchors, a); }
+// 고도 구간 가중치 — space(우주) / reentry(재진입) / strato(성층권) / atmo(대류권·도심). 합 = 1
+export function spaceZones(a) {
+  const wSpace = smoothstep(72000, 78000, a);
+  const wReentry = (1 - smoothstep(72000, 78000, a)) * smoothstep(36000, 43000, a);
+  const wStrato = smoothstep(11500, 14000, a) * (1 - smoothstep(36000, 42000, a));
+  const wAtmo = 1 - smoothstep(11500, 14000, a);
+  const sum = Math.max(1e-6, wSpace + wReentry + wStrato + wAtmo);
+  return { wSpace: wSpace / sum, wReentry: wReentry / sum, wStrato: wStrato / sum, wAtmo: wAtmo / sum };
+}
+export function fmtAltM(a) {
+  const v = Math.round(Math.max(0, a));
+  return v.toLocaleString('en-US') + 'm';
+}

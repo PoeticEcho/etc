@@ -247,7 +247,7 @@ export function renderMain() {
   const renderer = RT.renderer, scene = RT.scene, camera = RT.camera;
   if (!POST.ready) { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
   const on = GFX.on;
-  const reflOn = !!(on.reflection && S.refl && S.refl.ok && !W3D.under);
+  const reflOn = !!(on.reflection && S.refl && S.refl.ok && !W3D.under && !(S.space && S.space.hideWorld));
   const gradeOn = !!on.grade;
   const motionOn = gradeOn && POST.motionK > 0.0015;
   const bloomOn = !!on.bloom;

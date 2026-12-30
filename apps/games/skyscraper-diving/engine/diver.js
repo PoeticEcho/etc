@@ -4,14 +4,14 @@
    v3.1: 뭉툭한 손 → 손바닥+엄지+검지·중지·약지·소지(3마디 관절·테이퍼·손톱) / 어깨·팔꿈치·무릎·발목 이음매 정리,
          승모근·가슴·장딴지·발뒤꿈치·발가락 실루엣, 젖은 피부 광택 튜닝
    ============================================================================ */
-import { TAU, clamp, lerp, smoothstep } from './constants.js';
+import { TAU, clamp, lerp, smoothstep, rng } from './constants.js';
 import { S, RT } from './state.js';
 import { loftGeo, patchGeo } from './loft.js';
 import { roundRectPath } from './textures.js';
 import { game, pxToWX, diverVisY } from './physics.js';
 
 // ---- 표정 캔버스 (실시간 표정 텍스처)
-export const FACE = { cv: null, ctx: null, tex: null, mood: '', belly: false, flop: null, drawn: false };
+export const FACE = { cv: null, ctx: null, tex: null, mood: '', belly: false, flop: null, charred: false, drawn: false };
 
 export function getFaceCanvas() {
   if (FACE.cv) return FACE;
@@ -34,9 +34,21 @@ export function faceDrop(g, x, y, w, h) {
   g.beginPath(); g.ellipse(x - w * 0.20, y + h * 0.10, w * 0.16, h * 0.18, 0, 0, TAU); g.fill();
 }
 
-export function drawFace(f, mood, belly) {
+export function drawFace(f, mood, belly, charred) {
   const g = f.ctx, W = 512, H = 512;
   g.clearRect(0, 0, W, H);
+  // v4.0 그을린 얼굴 (우주 배치기): 검은 그을음 + 그을린 살결 톤
+  if (charred) {
+    const sg = g.createRadialGradient(W * 0.5, H * 0.52, W * 0.10, W * 0.5, H * 0.52, W * 0.62);
+    sg.addColorStop(0, 'rgba(58,34,24,0.55)'); sg.addColorStop(0.62, 'rgba(44,28,22,0.68)'); sg.addColorStop(1, 'rgba(30,20,16,0.40)');
+    g.fillStyle = sg; g.fillRect(0, 0, W, H);
+    const rr = rng(2026);
+    for (let i = 0; i < 22; i++) {
+      const x = rr() * W, y = rr() * H * 0.9 + H * 0.04, rad = W * (0.05 + rr() * 0.13);
+      g.fillStyle = 'rgba(22,14,12,' + (0.18 + rr() * 0.30).toFixed(2) + ')';
+      g.beginPath(); g.ellipse(x, y, rad, rad * (0.45 + rr() * 0.5), rr() * 3, 0, TAU); g.fill();
+    }
+  }
   const X = (u) => u * W, Y = (v) => v * H;
   const ink = '#2b1810';
   g.lineCap = 'round'; g.lineJoin = 'round';
@@ -134,15 +146,16 @@ export function drawFace(f, mood, belly) {
   }
 }
 
-export function setDiverMood(mood, flop) {
-  // v3.1: flop = false | true(=belly) | 'belly'(배치기) | 'back'(등치기)
+export function setDiverMood(mood, flop, charred) {
+  // v3.1: flop = false | true(=belly) | 'belly'(배치기) | 'back'(등치기)  · v4.0: charred = 그을린 우주 배치기
   const isBelly = flop === true || flop === 'belly';
   const isBack = flop === 'back';
   const anyFlop = isBelly || isBack;
+  const ch = !!charred;
   const f = getFaceCanvas();
-  if (f.drawn && f.mood === mood && f.belly === anyFlop && f.flop === (flop || null)) return;
-  f.mood = mood; f.belly = anyFlop; f.flop = flop || null; f.drawn = true;
-  drawFace(f, mood, anyFlop);
+  if (f.drawn && f.mood === mood && f.belly === anyFlop && f.flop === (flop || null) && f.charred === ch) return;
+  f.mood = mood; f.belly = anyFlop; f.flop = flop || null; f.charred = ch; f.drawn = true;
+  drawFace(f, mood, anyFlop, ch);
   if (f.tex) f.tex.needsUpdate = true;
   if (S.diver && S.diver.parts) {
     if (S.diver.parts.slapFront) S.diver.parts.slapFront.visible = isBelly && mood === 'hurt';

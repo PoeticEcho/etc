@@ -3,7 +3,7 @@
    사실적 하늘 돔·태양·다층 구름·도시 지면(도로/공원/강)·수영장·5종 랜드마크·재질·조명
    ============================================================================ */
 import { TAU, clamp, lerp, smoothstep, rng, makeCanvas, LMS, CLOUD_LAYERS, POOL } from './constants.js';
-import { S, FX, SHARED, W3D, Q, C, RT, CAM } from './state.js';
+import { S, FX, SHARED, W3D, Q, C, RT, CAM, HOOKS } from './state.js';
 import { texFromCanvas, grainCanvas, heightToNormal, makeFacadeSet, labelTex, roundRectPath } from './textures.js';
 import { GFX, POST } from './gfx.js';
 import { loftGeo } from './loft.js';
@@ -216,24 +216,41 @@ export function buildLights() {
   S.dirI = 3.0;
 }
 
-// v3.0 대기 산란 하늘 셰이더: Rayleigh/Mie 느낌 그라디언트 + 태양 원반·코로나 + 지평선 광학 + 디더링
+// v4.0 대기 산란 하늘 셰이더: Rayleigh/Mie 느낌 그라디언트 + 태양 원반·코로나 + 지평선 광학 + 디더링
+//   + v4.0 우주 모드: 다층 별무리(크기·색온도 다양) + 은하수 띠 + 재진입 지평선 주황 발광
 export function buildSky() {
   const scene = RT.scene;
   const uni = {
     uTop: { value: new THREE.Color(0x1756bd) }, uMid: { value: new THREE.Color(0x3b84dd) }, uBot: { value: new THREE.Color(0xa9d1f1) }, uGnd: { value: new THREE.Color(0x2c4f78) },
-    uSunDir: { value: RT.SUN_DIR }, uSunCol: { value: new THREE.Color(0xfff2c8) }, uStarK: { value: 0 }, uTime: { value: 0 }
+    uSunDir: { value: RT.SUN_DIR }, uSunCol: { value: new THREE.Color(0xfff2c8) }, uStarK: { value: 0 }, uTime: { value: 0 },
+    uSpaceK: { value: 0 }, uReentryK: { value: 0 }
   };
   RT.skyUni = uni;
   SHARED.uSkyBot.value = uni.uBot.value; SHARED.uSkyMid.value = uni.uMid.value; SHARED.uSkyTop.value = uni.uTop.value;
   const mat = new THREE.ShaderMaterial({
     uniforms: uni, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `varying vec3 vDir; uniform vec3 uTop, uMid, uBot, uGnd, uSunDir, uSunCol; uniform float uStarK, uTime;
+    fragmentShader: `varying vec3 vDir; uniform vec3 uTop, uMid, uBot, uGnd, uSunDir, uSunCol; uniform float uStarK, uTime, uSpaceK, uReentryK;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
         float a = h21(i), b = h21(i+vec2(1.0,0.0)), c = h21(i+vec2(0.0,1.0)), d = h21(i+vec2(1.0,1.0));
         return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
       float cfbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*n2(p); p=p*2.07+vec2(3.1,1.7); a*=0.5; } return s; }
+      float h31(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+      vec3 h33(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yzz) * p.zyx); }
+      float starLayer(vec3 d, float scale, float thresh, float sz, float bright, out vec3 tint){
+        vec3 p = d * scale; vec3 i = floor(p); vec3 f = fract(p);
+        float h = h31(i); tint = vec3(0.0);
+        if (h < thresh) return 0.0;
+        vec3 off = 0.18 + 0.64 * h33(i + 1.7);
+        float dist = length(f - off);
+        float b = pow(smoothstep(sz, 0.0, dist), 3.2);
+        float hc = h31(i + 9.2);
+        vec3 cold = vec3(0.68, 0.82, 1.0), white = vec3(0.96, 0.97, 1.0), warm = vec3(1.0, 0.80, 0.55);
+        tint = hc < 0.34 ? cold : (hc < 0.78 ? white : warm);
+        float tw = 0.72 + 0.28 * sin(uTime * (1.3 + h * 2.8) + h * 43.0);
+        return b * tw * bright * (0.45 + 0.55 * fract(h * 91.7));
+      }
       void main(){
         vec3 d = normalize(vDir);
         float h = d.y;
@@ -244,22 +261,46 @@ export function buildSky() {
         vec3 sd = normalize(uSunDir);
         float sdot = max(dot(d, sd), 0.0);
         // 태양 원반 + Mie 전방 산란 코로나(넓은 후광 → 좁은 핵)
-        col += uSunCol * (pow(sdot, 3600.0) * 42.0 + pow(sdot, 220.0) * 0.85 + pow(sdot, 24.0) * 0.20 + pow(sdot, 5.0) * 0.05);
+        col += uSunCol * (pow(sdot, 3600.0) * 42.0 + pow(sdot, 220.0) * 0.85 + pow(sdot, 24.0) * 0.20 + pow(sdot, 5.0) * 0.05) * (1.0 - uSpaceK);
         // 지평선 쪽 대기 후광 (태양 방위 가까울수록 밝게)
         float hzBand = exp(-abs(h) * 11.0);
         vec2 dh = normalize(d.xz + vec2(1e-5)), sh2 = normalize(sd.xz + vec2(1e-5));
-        col += uSunCol * hzBand * 0.030 * (0.35 + 0.65 * pow(max(dot(dh, sh2), 0.0), 3.0));
+        col += uSunCol * hzBand * 0.030 * (0.35 + 0.65 * pow(max(dot(dh, sh2), 0.0), 3.0)) * (1.0 - uSpaceK);
         // 상공 옅은 권운(시러스) — 하늘에 깊이감
         if (h > 0.03) {
           vec2 cp = d.xz / (h + 0.22) * 1.6 + vec2(uTime * 0.002, 0.0);
-          float cl = smoothstep(0.58, 0.92, cfbm(cp * 1.4)) * smoothstep(0.03, 0.22, h) * 0.20;
+          float cl = smoothstep(0.58, 0.92, cfbm(cp * 1.4)) * smoothstep(0.03, 0.22, h) * 0.20 * (1.0 - uSpaceK);
           col = mix(col, vec3(0.96, 0.98, 1.0), cl);
         }
-        if (uStarK > 0.01 && h > 0.02) {
+        // v4.0 재진입 지평선 주황 림
+        if (uReentryK > 0.01) {
+          float rz = exp(-abs(h) * 7.5);
+          col += vec3(1.0, 0.42, 0.13) * rz * 0.42 * uReentryK;
+          col += vec3(0.85, 0.30, 0.65) * exp(-abs(h) * 3.4) * 0.10 * uReentryK;
+        }
+        if (uStarK > 0.01 && h > 0.02 && uSpaceK < 0.6) {
           vec2 sp = floor(d.xz / (d.y + 0.35) * 240.0);
           float st = step(0.9965, h21(sp));
           float tw = 0.6 + 0.4 * sin(uTime * 2.0 + h21(sp + 3.1) * 40.0);
-          col += vec3(0.9, 0.95, 1.0) * st * tw * uStarK * smoothstep(0.02, 0.3, h);
+          col += vec3(0.9, 0.95, 1.0) * st * tw * uStarK * (1.0 - uSpaceK) * smoothstep(0.02, 0.3, h);
+        }
+        // v4.0 우주: 칠흑 배경 + 다층 별무리 + 은하수 띠
+        if (uSpaceK > 0.001) {
+          vec3 bn = normalize(vec3(0.30, 0.90, -0.32));
+          float bnd = dot(d, bn);
+          float band = exp(-bnd * bnd / (0.21 * 0.21));
+          float mwn = cfbm(d.xz * 3.1 + d.y * 2.4 + vec2(1.7, 4.2));
+          float dust = cfbm(d.xy * 5.3 + 3.7);
+          vec3 mwCol = mix(vec3(0.14, 0.18, 0.40), vec3(0.58, 0.52, 0.46), mwn);
+          vec3 spaceCol = vec3(0.0015, 0.002, 0.007);
+          spaceCol += mwCol * band * (0.30 + 0.70 * mwn) * 0.62;
+          spaceCol *= 1.0 - 0.42 * band * smoothstep(0.42, 0.72, dust);
+          vec3 t1, t2, t3;
+          float s1 = starLayer(d, 150.0, 0.962, 0.20, 1.25, t1);
+          float s2 = starLayer(d, 82.0, 0.976, 0.17, 2.05, t2);
+          float s3 = starLayer(d, 36.0, 0.972, 0.135, 3.6, t3);
+          spaceCol += t1 * s1 + t2 * s2 + t3 * s3;
+          col = mix(col, spaceCol, uSpaceK);
         }
         col += (h21(gl_FragCoord.xy) - 0.5) / 255.0;   // 밴딩 제거 디더
         gl_FragColor = vec4(col, 1.0);
@@ -380,13 +421,14 @@ export function mergeGeos(list) {
 // ------------------------------------------------------------------ 도시 · 지면 · 수영장 (v3.0)
 export function buildCity() {
   const scene = RT.scene;
+  const cg = new THREE.Group(); cg.name = 'city'; scene.add(cg); S.cityGroup = cg;
   // v3.0 도심 지면 지도 (2400m×2400m) — 도로망·차선·횡단보도·공원·강
   // 수영장·광장(반경 102m)은 비워 두는 링 지오메트리(구멍) — 안쪽은 물/수영장이 보인다
   const groundGeo = new THREE.RingGeometry(102, 1200, 128, 1);
   groundGeo.rotateX(-Math.PI / 2);
   const ground = new THREE.Mesh(groundGeo, S.mat.groundCity);
   ground.position.set(POOL.cx, 0.2, 0);
-  scene.add(ground);
+  cg.add(ground);
   S.groundMesh = ground;
 
   // 수변 데크 링 (수영장 가장자리 30.2m → 광장 108m)
@@ -396,7 +438,7 @@ export function buildCity() {
   const deck = new THREE.Mesh(deckGeo, S.mat.deck);
   deck.position.set(POOL.cx, 0.3, 0);
   deck.receiveShadow = true;
-  scene.add(deck);
+  cg.add(deck);
   S.deckMesh = deck;
 
   // 수영장 벽 (원통형 개방) + 바닥 타일·레인 라인 + 코핑(테두리)
@@ -404,22 +446,22 @@ export function buildCity() {
   S.tex.tileAlbedo.repeat.set(24, 1.8);
   const wall = new THREE.Mesh(wallGeo, S.mat.tile);
   wall.position.set(POOL.cx, -6.7, 0);
-  scene.add(wall);
+  cg.add(wall);
 
   const floorGeo = new THREE.CircleGeometry(POOL.r - 0.15, 72);
   floorGeo.rotateX(-Math.PI / 2);
   const poolFloor = new THREE.Mesh(floorGeo, S.mat.poolFloor);
   poolFloor.position.set(POOL.cx, POOL.floorY, 0);
-  scene.add(poolFloor);
+  cg.add(poolFloor);
   S.poolFloorMesh = poolFloor;
 
   // 코핑 (수영장 가장자리 석재 테두리) + 물넘침 홈
   const coping = new THREE.Mesh(new THREE.TorusGeometry(POOL.r + 0.25, 0.24, 8, 96), S.mat.coping);
   coping.rotation.x = Math.PI / 2; coping.position.set(POOL.cx, 0.32, 0);
-  scene.add(coping);
+  cg.add(coping);
   const gutter = new THREE.Mesh(new THREE.RingGeometry(POOL.r + 0.6, POOL.r + 1.5, 96), new THREE.MeshStandardMaterial({ color: 0x7d8fa3, roughness: 0.5, metalness: 0.2 }));
   gutter.rotation.x = -Math.PI / 2; gutter.position.set(POOL.cx, 0.315, 0);
-  scene.add(gutter);
+  cg.add(gutter);
 
   // 레인 로프 (수면에 뜬 부표 줄 — 6개 레인 경계)
   (function buildLaneRopes() {
@@ -443,7 +485,7 @@ export function buildCity() {
     }
     mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.frustumCulled = false;
-    scene.add(mesh);
+    cg.add(mesh);
     S.ropeMesh = mesh; S.ropeCount = items.length;
   })();
 
@@ -510,7 +552,7 @@ export function buildCity() {
     addCyl('trim', 0.12, 0.22, ah, topW * 0.08, ty + 2.6 + ah / 2, -topD * 0.08, rot, x, baseY, z, 6);
     addBall(0.6, topW * 0.08, ty + 2.6 + ah + 0.4, -topD * 0.08, rot, x, baseY, z);
   }
-  const mkCity = (list, mat) => { if (!list.length) return; const m = new THREE.Mesh(mergeGeos(list), mat); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; scene.add(m); };
+  const mkCity = (list, mat) => { if (!list.length) return; const m = new THREE.Mesh(mergeGeos(list), mat); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; cg.add(m); };
   mkCity(acc.glass, S.mat.cityGlass); mkCity(acc.conc, S.mat.cityConc); mkCity(acc.res, S.mat.cityRes);
   mkCity(acc.trim, S.mat.cityTrim); mkCity(acc.beacon, S.mat.beacon);
   S.cityCount = placed;
@@ -1022,6 +1064,7 @@ export function buildLandmarks() {
   const scene = RT.scene;
   const g = new THREE.Group(); scene.add(g);
   const ui = [];
+  S.lmExtras = [];
   const M = S.mat;
   const matMap = {
     platform: [M.lmConcrete, M.lmBoard, M.lmSteel], statue: [M.stone, M.patina, M.gold],
@@ -1034,11 +1077,11 @@ export function buildLandmarks() {
     const lg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(it.x, top, it.z), new THREE.Vector3(it.x, top + it.tick, it.z)]);
     const lm = new THREE.LineDashedMaterial({ color: 0xe4f6ff, transparent: true, opacity: 0.55, dashSize: it.tick * 0.24, gapSize: it.tick * 0.16, depthWrite: false, fog: true });
     const line = new THREE.Line(lg, lm); line.computeLineDistances(); line.frustumCulled = false; line.renderOrder = 8;
-    scene.add(line);
+    scene.add(line); S.lmExtras.push(line);
     const tex = labelTex(it.name + ' ' + it.h + 'm');
     const sm = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.95, depthWrite: false, depthTest: true, fog: true });
     const sp = new THREE.Sprite(sm); sp.center.set(0.5, 0); sp.position.set(it.x, top + it.tick * 1.04, it.z); sp.renderOrder = 9;
-    scene.add(sp);
+    scene.add(sp); S.lmExtras.push(sp);
     ui.push({ key: it.key, name: it.name, h: it.h, x: it.x, z: it.z, top: top, labelY: top + it.tick, sprite: sp, line: line, mats: matMap[it.key] || [] });
   }
   S.lmGroup = g; S.lmUi = ui;
@@ -1047,6 +1090,10 @@ export function buildLandmarks() {
 export function updateLandmarks() {
   const camera = RT.camera;
   if (!S.lmUi || !camera) return;
+  const hidden = !!(S.space && S.space.hideWorld);
+  if (S.lmGroup) S.lmGroup.visible = !hidden;
+  if (S.lmExtras) for (let i = 0; i < S.lmExtras.length; i++) S.lmExtras[i].visible = !hidden;
+  if (hidden) return;
   const fovR = camera.fov * Math.PI / 180;
   const tanH = Math.tan(fovR / 2);
   const camY = camera.position.y;
@@ -1194,8 +1241,19 @@ export function buildEffects() {
   S.motes = motes;
 }
 
-// ------------------------------------------------------------------ 대기 업데이트 (하늘·구름·바다·안개·조명)
+// ------------------------------------------------------------------ 대기 업데이트 (하늘·구름·바다·안개·조명 + v4.0 우주 모드 블렌드)
+const SP_TMP = { top: null, mid: null, bot: null, gnd: null, fog: null, c0: null, c1: null, c2: null, c3: null };
+function spTmp() {
+  if (!SP_TMP.top) { for (const k in SP_TMP) SP_TMP[k] = new THREE.Color(); }
+  return SP_TMP;
+}
+const SPACE_PAL = {
+  strato: { top: [0.012, 0.024, 0.105], mid: [0.045, 0.075, 0.30], bot: [0.24, 0.16, 0.55], gnd: [0.035, 0.045, 0.16], fog: [0.05, 0.07, 0.22] },
+  reentry: { top: [0.022, 0.012, 0.055], mid: [0.16, 0.055, 0.17], bot: [1.0, 0.44, 0.15], gnd: [0.25, 0.06, 0.03], fog: [0.16, 0.07, 0.09] },
+  space: { top: [0.001, 0.001, 0.004], mid: [0.001, 0.002, 0.008], bot: [0.004, 0.008, 0.022], gnd: [0.0, 0.0, 0.002], fog: [0.0, 0.0, 0.004] }
+};
 export function updateAtmosphere3(rawDt) {
+  if (HOOKS.updateSpace) { try { HOOKS.updateSpace(rawDt); } catch (e) { if (!SP_TMP._err) { SP_TMP._err = 1; console.warn('[sky] space', e && e.message); } } }
   const camera = RT.camera, skyUni = RT.skyUni, skyMesh = RT.skyMesh;
   const scene = RT.scene;
   const t = S.time;
@@ -1204,29 +1262,76 @@ export function updateAtmosphere3(rawDt) {
   W3D.under = under;
   const altM = Math.max(0, camY);
   const k = clamp((altM - 15) / 800, 0, 1);
+  const sp = S.space;
+  const spaceOn = !!(S.gameRef && S.gameRef.spaceMode && sp && sp.ready);
 
-  skyUni.uTop.value.copy(C.topLo).lerp(C.topHi, k);
-  skyUni.uMid.value.copy(C.midLo).lerp(C.midHi, k);
-  skyUni.uBot.value.copy(C.botLo).lerp(C.botHi, k);
-  skyUni.uGnd.value.copy(C.gndLo).lerp(C.gndHi, k);
-  skyUni.uStarK.value = smoothstep(0.55, 0.95, k);
+  if (spaceOn) {
+    const T = spTmp();
+    const wA = sp.wAtmo, wS = sp.wStrato, wR = sp.wReentry, wSp = sp.wSpace;
+    const aTop = T.c0.copy(C.topLo).lerp(C.topHi, k);
+    const aMid = T.c1.copy(C.midLo).lerp(C.midHi, k);
+    const aBot = T.c2.copy(C.botLo).lerp(C.botHi, k);
+    const aGnd = T.c3.copy(C.gndLo).lerp(C.gndHi, k);
+    // 우주 모드 팔레트 블렌드 (atmo → 성층권 → 재진입 → 우주)
+    const bTop = T.top.setRGB(
+      aTop.r * wA + SPACE_PAL.strato.top[0] * wS + SPACE_PAL.reentry.top[0] * wR + SPACE_PAL.space.top[0] * wSp,
+      aTop.g * wA + SPACE_PAL.strato.top[1] * wS + SPACE_PAL.reentry.top[1] * wR + SPACE_PAL.space.top[1] * wSp,
+      aTop.b * wA + SPACE_PAL.strato.top[2] * wS + SPACE_PAL.reentry.top[2] * wR + SPACE_PAL.space.top[2] * wSp);
+    const bMid = T.mid.setRGB(
+      aMid.r * wA + SPACE_PAL.strato.mid[0] * wS + SPACE_PAL.reentry.mid[0] * wR + SPACE_PAL.space.mid[0] * wSp,
+      aMid.g * wA + SPACE_PAL.strato.mid[1] * wS + SPACE_PAL.reentry.mid[1] * wR + SPACE_PAL.space.mid[1] * wSp,
+      aMid.b * wA + SPACE_PAL.strato.mid[2] * wS + SPACE_PAL.reentry.mid[2] * wR + SPACE_PAL.space.mid[2] * wSp);
+    const bBot = T.bot.setRGB(
+      aBot.r * wA + SPACE_PAL.strato.bot[0] * wS + SPACE_PAL.reentry.bot[0] * wR + SPACE_PAL.space.bot[0] * wSp,
+      aBot.g * wA + SPACE_PAL.strato.bot[1] * wS + SPACE_PAL.reentry.bot[1] * wR + SPACE_PAL.space.bot[1] * wSp,
+      aBot.b * wA + SPACE_PAL.strato.bot[2] * wS + SPACE_PAL.reentry.bot[2] * wR + SPACE_PAL.space.bot[2] * wSp);
+    const bGnd = T.gnd.setRGB(
+      aGnd.r * wA + SPACE_PAL.strato.gnd[0] * wS + SPACE_PAL.reentry.gnd[0] * wR + SPACE_PAL.space.gnd[0] * wSp,
+      aGnd.g * wA + SPACE_PAL.strato.gnd[1] * wS + SPACE_PAL.reentry.gnd[1] * wR + SPACE_PAL.space.gnd[1] * wSp,
+      aGnd.b * wA + SPACE_PAL.strato.gnd[2] * wS + SPACE_PAL.reentry.gnd[2] * wR + SPACE_PAL.space.gnd[2] * wSp);
+    skyUni.uTop.value.copy(bTop); skyUni.uMid.value.copy(bMid); skyUni.uBot.value.copy(bBot); skyUni.uGnd.value.copy(bGnd);
+    const starOld = smoothstep(0.55, 0.95, k);
+    skyUni.uStarK.value = starOld * wA;
+    skyUni.uSpaceK.value = clamp(wSp + 0.35 * wR + 0.06 * wS, 0, 1);
+    skyUni.uReentryK.value = wR;
+    if (!under) {
+      RT.hemiLight.intensity = 0.30 * wSp + 0.50 * wR + 0.72 * wS + 0.92 * wA;
+      RT.hemiLight.color.setRGB(0.72 + 0.09 * wA + 0.03 * wR, 0.82 + 0.09 * wA, 1.0 - 0.20 * wR);
+    }
+  } else {
+    skyUni.uTop.value.copy(C.topLo).lerp(C.topHi, k);
+    skyUni.uMid.value.copy(C.midLo).lerp(C.midHi, k);
+    skyUni.uBot.value.copy(C.botLo).lerp(C.botHi, k);
+    skyUni.uGnd.value.copy(C.gndLo).lerp(C.gndHi, k);
+    skyUni.uStarK.value = smoothstep(0.55, 0.95, k);
+    skyUni.uSpaceK.value = 0;
+    skyUni.uReentryK.value = 0;
+    if (!under && RT.hemiLight) { RT.hemiLight.intensity = 0.92; RT.hemiLight.color.setRGB(0.81, 0.91, 1.0); }
+  }
   skyUni.uTime.value = t;
   skyMesh.position.copy(camera.position);
   skyMesh.visible = !under;
-  S.cloudGroup.visible = !under;
-  S.sunSprite.visible = !under;
+  const hideWorld = !!(spaceOn && sp.hideWorld);
+  // v4.0 우주 고도에선 지상 세계(도시·랜드마크·수영장·구름)를 감추고 우주 배경만 보여준다
+  if (S.cityGroup) S.cityGroup.visible = !hideWorld;
+  if (RT.waterMesh) RT.waterMesh.visible = !hideWorld;
+  if (S.lmGroup) S.lmGroup.visible = !hideWorld;
+  if (S.lmExtras) for (let i = 0; i < S.lmExtras.length; i++) S.lmExtras[i].visible = !hideWorld;
+  S.cloudGroup.visible = !under && !hideWorld;
   // v3.0: 타이틀(정지) 상태에서 카메라가 구름층 고도 근처면 그 층 구름을 부드럽게 걷어내 시야 확보
   const gSt = S.gameRef ? S.gameRef.state : 'ready';
   for (let b = 0; b < (S.cloudBanks ? S.cloudBanks.length : 0); b++) {
     const bk = S.cloudBanks[b];
     const d = Math.abs(camY - bk.y);
-    const k = (gSt !== 'diving') ? smoothstep(32, 92, d) : 1;
-    if (k !== bk.lastK) {
-      for (let j = 0; j < bk.items.length; j++) bk.items[j].sp.material.opacity = bk.items[j].base * k;
-      bk.lastK = k;
+    const kk = (gSt !== 'diving') ? smoothstep(32, 92, d) : 1;
+    if (kk !== bk.lastK) {
+      for (let j = 0; j < bk.items.length; j++) bk.items[j].sp.material.opacity = bk.items[j].base * kk;
+      bk.lastK = kk;
     }
-    bk.group.visible = k > 0.01;
+    bk.group.visible = kk > 0.01;
   }
+  const sunVis = !under && (!spaceOn || sp.wAtmo > 0.35);
+  S.sunSprite.visible = sunVis;
   S.sunSprite.position.copy(camera.position).addScaledVector(RT.SUN_DIR, 1500);
   for (let i = 0; i < S.cloudGroup.children.length; i++) {
     const c = S.cloudGroup.children[i];
@@ -1253,6 +1358,20 @@ export function updateAtmosphere3(rawDt) {
     W.uFogCol.value.copy(F.color);
     W.uFogNear.value = 0.2;
     W.uFogFar.value = volOn ? 2.0 / F.density : 6000;
+  } else if (spaceOn) {
+    const T = spTmp();
+    const wA = sp.wAtmo, wS = sp.wStrato, wR = sp.wReentry, wSp = sp.wSpace;
+    const aFog = T.fog.copy(C.fogLo).lerp(C.fogHi, k);
+    F.color.setRGB(
+      aFog.r * wA + SPACE_PAL.strato.fog[0] * wS + SPACE_PAL.reentry.fog[0] * wR + SPACE_PAL.space.fog[0] * wSp,
+      aFog.g * wA + SPACE_PAL.strato.fog[1] * wS + SPACE_PAL.reentry.fog[1] * wR + SPACE_PAL.space.fog[1] * wSp,
+      aFog.b * wA + SPACE_PAL.strato.fog[2] * wS + SPACE_PAL.reentry.fog[2] * wR + SPACE_PAL.space.fog[2] * wSp);
+    const dAtmo = volOn ? lerp(0.00058, 0.00030, k) : 0.000015;
+    F.density = dAtmo * wA + (volOn ? 0.000045 : 0.000012) * wS + 0.000018 * wR + 0.000004 * wSp;
+    scene.background.copy(F.color);
+    W.uFogCol.value.copy(F.color);
+    W.uFogNear.value = 120 + altM * 0.4;
+    W.uFogFar.value = volOn ? (1.5 / Math.max(F.density, 1e-5)) : 6000;
   } else {
     F.color.copy(C.fogLo).lerp(C.fogHi, k);
     F.density = volOn ? lerp(0.00058, 0.00030, k) : 0.000015;
@@ -1270,7 +1389,7 @@ export function updateAtmosphere3(rawDt) {
       r.m.material.opacity = (0.12 + 0.14 * (0.6 + 0.4 * Math.sin(t * 0.7 + r.ph))) * fade;
     }
   }
-  const shaftOn = !under && volOn;
+  const shaftOn = !under && volOn && (!spaceOn || sp.wAtmo > 0.55);
   S.shaftGroup.visible = shaftOn;
   if (shaftOn) {
     for (const r of S.shafts) {
@@ -1278,8 +1397,8 @@ export function updateAtmosphere3(rawDt) {
       r.sp.position.x = r.bx + Math.sin(t * 0.2 + r.ph) * 0.6;
     }
   }
-  S.motes.visible = volOn;
-  if (volOn) {
+  S.motes.visible = volOn && (!spaceOn || sp.wAtmo > 0.35) && !hideWorld;
+  if (S.motes.visible) {
     const mp = S.motes.geometry.attributes.position.array;
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (let i = 0; i < mp.length; i += 3) {
