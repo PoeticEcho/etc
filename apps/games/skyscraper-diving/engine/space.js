@@ -27,6 +27,30 @@ const PAL = {
   space: { top: [0.001, 0.001, 0.004], mid: [0.001, 0.002, 0.008], bot: [0.004, 0.008, 0.022], gnd: [0.0, 0.0, 0.002] }
 };
 
+// v4.1 천체(달·토성) 전용 셀프 셰이더 — 장면 조명(고도별 대기 색)에 물들지 않고 화면 기준 고정 태양(좌상단 앞쪽)으로
+// 어떤 구간에서도 같은 3/4 달빛을 유지한다. (기존 MeshStandard는 재진입 구간에서 달이 검은 덩어리로 꺼졌다)
+function makeSkyBodyMat(tex, opt) {
+  opt = opt || {};
+  return new THREE.ShaderMaterial({
+    uniforms: { uMap: { value: tex }, uFade: { value: 1 }, uGain: { value: opt.gain == null ? 1.0 : opt.gain }, uAmb: { value: opt.amb == null ? 0.07 : opt.amb } },
+    transparent: true, depthWrite: false, fog: false,
+    vertexShader: `varying vec2 vUv; varying vec3 vNv; varying vec3 vVv;
+      void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vNv = normalize(normalMatrix * normal); vVv = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform sampler2D uMap; uniform float uFade, uGain, uAmb; varying vec2 vUv; varying vec3 vNv; varying vec3 vVv;
+      void main(){
+        vec3 tex = texture2D(uMap, vUv).rgb;
+        vec3 N = normalize(vNv), V = normalize(vVv);
+        vec3 L = normalize(vec3(-0.58, 0.60, 0.55));
+        float day = smoothstep(-0.28, 0.62, dot(N, L));
+        float limb = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.6);
+        vec3 col = tex * uGain * (uAmb + 0.95 * day) + vec3(0.16, 0.24, 0.42) * limb * 0.30;
+        gl_FragColor = vec4(col, uFade);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+}
+
 export function isSpaceUnlocked() {
   try { return localStorage.getItem(SPACE_UNLOCK_KEY) === '1'; } catch (e) { return false; }
 }
@@ -44,7 +68,7 @@ export function initSpace() {
     wSpace: 1, wReentry: 0, wStrato: 0, wAtmo: 0,
     spaceK: 1, plasmaK: 0, hideWorld: false,
     sonicDone: false, sonicT: -1, boomCount: 0, vaporActive: false, vaporT: 0,
-    steamMode: null, steamBurst: 0, charred: false, emitT: 0, puffAcc: 0, sparkAcc: 0, smokeAcc: 0,
+    steamMode: null, steamBurst: 0, charred: false, emitT: 0, puffAcc: 0, sparkAcc: 0, smokeAcc: 0, trailAcc: 0,
     prevMach: 0, prevRingY: null, backFade: 1,
     ringPool: [], puffs: [], sparks: null, base: null
   };
@@ -127,11 +151,11 @@ export function initSpace() {
   const moonCv = makeCanvas(512, 256, (g, w, h) => {
     const r = rng(31337);
     g.fillStyle = '#c9c7c0'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 16; i++) {   // 마리아(어두운 현무암 평원)
-      const x = r() * w, y = h * (0.18 + r() * 0.62), rad = w * (0.03 + r() * 0.075);
+    for (let i = 0; i < 14; i++) {   // 마리아(어두운 현무암 평원) — v4.1: 달 그림자처럼 보이지 않게 완만하게
+      const x = w * (0.08 + r() * 0.84), y = h * (0.24 + r() * 0.5), rad = w * (0.025 + r() * 0.045);
       const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-      gr.addColorStop(0, 'rgba(108,110,118,0.72)'); gr.addColorStop(0.7, 'rgba(120,122,128,0.42)'); gr.addColorStop(1, 'rgba(120,122,128,0)');
-      g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, rad * 1.25, rad * 0.85, r() * 3, 0, TAU); g.fill();
+      gr.addColorStop(0, 'rgba(118,120,128,0.50)'); gr.addColorStop(0.55, 'rgba(124,126,132,0.30)'); gr.addColorStop(1, 'rgba(124,126,132,0)');
+      g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, rad * 1.2, rad * 0.8, r() * 3, 0, TAU); g.fill();
     }
     for (let i = 0; i < 150; i++) {  // 크레이터
       const x = r() * w, y = r() * h, rad = 1.5 + Math.pow(r(), 2.4) * 13;
@@ -144,9 +168,9 @@ export function initSpace() {
     }
     for (let i = 0; i < 2200; i++) { const v = r() < 0.5 ? 235 : 70; g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.05)'; g.fillRect(r() * w, r() * h, 1.5, 1.5); }
   });
-  const moonMat = new THREE.MeshStandardMaterial({ map: texFromCanvas(moonCv, { srgb: true }), roughness: 1.0, metalness: 0.0, envMapIntensity: 0.0, fog: false, transparent: true, opacity: 1 });
+  const moonMat = makeSkyBodyMat(texFromCanvas(moonCv, { srgb: true }), { gain: 1.18, amb: 0.05 });
   const moon = new THREE.Mesh(new THREE.SphereGeometry(108, 32, 24), moonMat);
-  moon.position.set(1460, 282, -823); moon.rotation.y = 0.6; moon.frustumCulled = false; back.add(moon);
+  moon.position.set(1460, 282, -823); moon.rotation.y = 0.6; moon.frustumCulled = false; moon.renderOrder = -4; back.add(moon);
 
   // ---- (3) 고리 달린 토성 (줄무늬 행성 + 반투명 고리 + 틸트)
   const satCv = makeCanvas(512, 256, (g, w, h) => {
@@ -161,10 +185,12 @@ export function initSpace() {
     gr = g.createLinearGradient(0, h, 0, h * 0.88); gr.addColorStop(0, 'rgba(120,150,170,0.55)'); gr.addColorStop(1, 'rgba(120,150,170,0)');
     g.fillStyle = gr; g.fillRect(0, h * 0.88, w, h * 0.12);
   });
-  const satMat = new THREE.MeshStandardMaterial({ map: texFromCanvas(satCv, { srgb: true }), roughness: 0.9, metalness: 0.0, fog: false, transparent: true, opacity: 1, emissive: 0x2a1c08, emissiveIntensity: 0.35 });
+  const satMat = makeSkyBodyMat(texFromCanvas(satCv, { srgb: true }), { gain: 1.12, amb: 0.10 });
   const satRingCv = makeCanvas(256, 256, (g, w) => {
     const cx = w / 2, cy = w / 2;
     const r = rng(4242);
+    // v4.1: RingGeometry 의 UV 는 외반지름을 0.5(픽셀 128)로 정규화한다 — 고리 픽셀 반지름을 66~127 로 그려야
+    //        고리 지오메트리(118~226)와 정확히 포개진다. (v4.0은 rr*0.5 = 33~63px — 행성에 가려 고리가 안 보였다)
     for (let rr = 66; rr <= 127; rr += 0.5) {
       const u = (rr - 66) / 61;
       let a = 0.55 + 0.35 * Math.sin(u * 38) * Math.sin(u * 11);
@@ -173,10 +199,10 @@ export function initSpace() {
       if (u > 0.94) a *= (1 - u) / 0.06;
       const t = 0.78 + 0.2 * r();
       g.strokeStyle = 'rgba(' + Math.round(228 * t) + ',' + Math.round(206 * t) + ',' + Math.round(168 * t) + ',' + clamp(a, 0, 1).toFixed(3) + ')';
-      g.lineWidth = 0.7; g.beginPath(); g.arc(cx, cy, rr * 0.5, 0, TAU); g.stroke();
+      g.lineWidth = 0.7; g.beginPath(); g.arc(cx, cy, rr, 0, TAU); g.stroke();
     }
   });
-  const satRingMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(satRingCv), transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false, fog: false });
+  const satRingMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(satRingCv), transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: true });
   satRingMat.map.colorSpace = THREE.SRGBColorSpace;
   const saturn = new THREE.Group();
   const satTilt = new THREE.Group();
@@ -188,6 +214,7 @@ export function initSpace() {
   satTilt.add(satSpin);
   saturn.add(satTilt);
   saturn.position.set(116, 193, -1633); saturn.frustumCulled = false;
+  satPlanet.renderOrder = -4; satRings.renderOrder = -3;
   back.add(saturn);
   sp.backdrop = { group: back, earthG, earth, atmo, earthMat, atmoMat, moon, moonMat, saturn, satPlanet, satRings, satMat, satRingMat, satSpin, satTilt, R_E };
 
@@ -236,7 +263,7 @@ export function initSpace() {
   plasmaG.add(plasmaCap);
   const plasmaHaloMat = new THREE.SpriteMaterial({ map: S.tex.halo, color: 0xff8a3a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, fog: false });
   const plasmaHalo = new THREE.Sprite(plasmaHaloMat);
-  plasmaHalo.position.set(0, -1.45, 0); plasmaHalo.scale.set(5.6, 5.6, 1); plasmaHalo.frustumCulled = false; plasmaHalo.renderOrder = 11;
+  plasmaHalo.position.set(0, -1.45, 0); plasmaHalo.scale.set(4.3, 4.3, 1); plasmaHalo.frustumCulled = false; plasmaHalo.renderOrder = 11;
   plasmaG.add(plasmaHalo);
   sp.plasma = { group: plasmaG, cone: plasmaCone, mat: plasmaMat, cap: plasmaCap, capMat: plasmaCapMat, halo: plasmaHalo, haloMat: plasmaHaloMat };
 
@@ -374,8 +401,8 @@ export function resetSpaceState() {
   sp.wSpace = 1; sp.wReentry = 0; sp.wStrato = 0; sp.wAtmo = 0;
   sp.spaceK = game.spaceMode ? 1 : 0; sp.plasmaK = 0;
   sp.sonicDone = false; sp.sonicT = -1; sp.vaporActive = false; sp.vaporT = 0;
-  sp.steamMode = null; sp.steamBurst = 0; sp.emitT = 0; sp.puffAcc = 0; sp.sparkAcc = 0; sp.smokeAcc = 0;
-  sp.prevMach = 0; sp.prevRingY = null; sp.hotArmed = false;
+  sp.steamMode = null; sp.steamBurst = 0; sp.emitT = 0; sp.puffAcc = 0; sp.sparkAcc = 0; sp.smokeAcc = 0; sp.trailAcc = 0;
+  sp.prevMach = 0; sp.prevRingY = null; sp.prevDy = null; sp.hotArmed = false;
   sp.hideWorld = !!game.spaceMode;
   game.space.heat = 0; game.space.maxMach = 0; game.space.sonicDone = false; game.space.charred = false; game.space.steam = null; game.space.spins = 0;
   game.rings.combo = 0; game.rings.best = 0; game.rings.bonus = 0; game.rings.passed = 0; game.rings.total = 0; game.rings.list.length = 0;
@@ -577,6 +604,9 @@ export function updateSpace(rawDt) {
   const dy = (S.lastDiverY != null) ? S.lastDiverY : 0;
   const diverY = Math.max(0, dy);
   const st = game.state;
+  // v4.1: 시뮬 프레임 기준 낙하 속도(3D y 단위 / 시뮬 초) — 재진입 연기 흔적이 다이버와 함께 떨어지도록
+  const diveVy = (sp.prevDy != null && dtS > 1e-5) ? clamp((dy - sp.prevDy) / dtS, -400, 400) : 0;
+  sp.prevDy = dy;
 
   // ---- 고도/마하/구간 가중치
   if (spaceOn) {
@@ -655,7 +685,7 @@ export function updateSpace(rawDt) {
       const capS = 1 + 0.15 * Math.sin((S.time || 0) * 22);
       PL.capMat.opacity = (0.55 + 0.35 * Math.sin((S.time || 0) * 28)) * k;
       PL.cap.scale.set(capS, 0.72 * capS, capS);
-      if (PL.haloMat) PL.haloMat.opacity = 0.5 * k * fl;
+      if (PL.haloMat) PL.haloMat.opacity = 0.34 * k * fl;
       // 불티 파티클 스트림
       sp.sparkAcc += dtS * (110 + 260 * k);
       while (sp.sparkAcc >= 1) {
@@ -669,6 +699,20 @@ export function updateSpace(rawDt) {
         });
       }
     } else PL.group.visible = false;
+  }
+
+  // ---- v4.1 재진입 연기 흔적: 플라즈마 콘 뒤로 탄 연기 퍼프가 위로 흘러 올라간다 (빛나는 불티와 대비)
+  if (PL && sp.plasmaK > 0.25 && st === 'diving' && W3D.ok) {
+    sp.trailAcc = (sp.trailAcc || 0) + dtS * (14 + 18 * sp.plasmaK);
+    const fallV = Math.min(0, diveVy) * 0.90;      // 다이버와 함께 떨어져 뒤에 잔류하는 연기 기둥
+    while (sp.trailAcc >= 1) {
+      sp.trailAcc -= 1;
+      const side = (Math.random() - 0.5) * 0.95;
+      spawnPuff(dx + side, dy + 0.45 + Math.random() * 1.1, (Math.random() - 0.5) * 0.7, {
+        kind: 'smoke', vx: (Math.random() - 0.5) * 0.8, vy: fallV + 0.8 + Math.random() * 2.2, vz: (Math.random() - 0.5) * 0.5,
+        life: 0.50 + Math.random() * 0.40, s0: 0.52 + Math.random() * 0.26, s1: 2.3 + Math.random() * 1.1, op: 0.78, color: Math.random() < 0.5 ? 0x1f1714 : 0x33241c
+      });
+    }
   }
 
   // ---- 소닉붐 응축 원뿔
@@ -792,7 +836,7 @@ export function updateSpace(rawDt) {
       BD.earthMat.uniforms.uFade.value = fade;
       BD.atmoMat.uniforms.uFade.value = fade;
       BD.earthMat.uniforms.uTime.value = (S.time || 0);
-      BD.moonMat.opacity = fade; BD.satMat.opacity = fade; BD.satRingMat.opacity = 0.92 * fade;
+      BD.moonMat.uniforms.uFade.value = fade; BD.satMat.uniforms.uFade.value = fade; BD.satRingMat.opacity = 0.92 * fade;
       // 달·토성: 화면 기준 일정한 방향(우상단 달 · 좌상단 토성)에 “무한히 먼 천체”처럼 배치
       if (!RT._spFwd) { RT._spFwd = new THREE.Vector3(); RT._spRight = new THREE.Vector3(); RT._spUp = new THREE.Vector3(); }
       const fwd = RT._spFwd, right = RT._spRight, upv = RT._spUp;
@@ -861,7 +905,7 @@ export function spaceInfo() {
     backdrop: BD ? {
       visible: !!BD.group.visible, fade: +sp.backFade.toFixed(3),
       earth: project(BD.earth), moon: project(BD.moon), saturn: project(BD.saturn),
-      moonOpacity: +BD.moonMat.opacity.toFixed(2), ringOpacity: +BD.satRingMat.opacity.toFixed(2)
+      moonOpacity: +(BD.moonMat.uniforms ? BD.moonMat.uniforms.uFade.value : BD.moonMat.opacity).toFixed(2), ringOpacity: +BD.satRingMat.opacity.toFixed(2)
     } : null,
     shuttle: S.shuttle ? { present: true, children: RT.towerGroup.children.length, deckX: S.shuttle.anchor.deckX, deckY: +S.shuttle.anchor.deckY.toFixed(2), lights: !!S.shuttle.lights } : { present: false, children: RT.towerGroup ? RT.towerGroup.children.length : 0 },
     rings: {

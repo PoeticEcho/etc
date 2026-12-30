@@ -1,8 +1,9 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.0 — main.js
+   스카이스크래퍼 다이빙 v4.1 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
-   (v4.0: 히든 우주 해금 이스터에그(850m 빠른 2회 상승 / 더블탭) · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
+   (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
+   (v4.1: 우주 해금 = 850m 끝에서 3초 홀드 — 3→2→1 카운트다운·원형 게이지·틱 사운드·진동, 손 떼거나 내리면 즉시 취소)
    ============================================================================ */
 import { TAU, clamp, lerp, damp, smoothstep, P, SPACE } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
@@ -128,8 +129,175 @@ function syncSpaceUI() {
   if (UI.spaceState) UI.spaceState.innerText = game.spaceMode ? 'ON' : 'OFF';
   if (UI.inpHeight) UI.inpHeight.disabled = !!game.spaceMode;
   if (UI.lblHeight) UI.lblHeight.innerText = game.spaceMode ? '🚀 우주 100km' : (UI.inpHeight ? UI.inpHeight.value + 'm' : '');
+  if (unlocked && HOLD.active) cancelUnlockHold();
+  updateTopHint();
 }
 setSpaceSyncHook(syncSpaceUI);
+
+// ------------------------------------------------------------------ v4.1 850m 3초 홀드 해금
+// 슬라이더가 850m(최댓값)인 채로 3초 유지되면 해금. 유지 중에는 3→2→1 카운트다운 + 원형 게이지 + 틱 사운드/진동,
+// 손을 떼거나 850m 아래로 내리면 즉시 취소·리셋. 3초 완료 시 플래시 + ORBIT UNLOCKED! + 팡파레 + 영구 해금.
+const UNLOCK_HOLD_MS = 3000;
+const UNLOCK_RING_C = 97.39;          // r=15.5 원 둘레 (SVG viewBox 40)
+const HOLD = { active: false, t0: 0, raf: 0, timer: 0, src: null, lastN: 0, frac: 0, ticks: 0 };
+let UNLOCK_UI = null;
+function unlockEls() {
+  if (UNLOCK_UI) return UNLOCK_UI;
+  UNLOCK_UI = {
+    ctrl: document.getElementById('heightCtrl'),
+    box: document.getElementById('unlockHold'),
+    num: document.getElementById('unlockNum'),
+    fg: document.getElementById('unlockRingFg'),
+    lbl: document.getElementById('unlockHoldLbl'),
+    sub: document.getElementById('unlockHoldSub'),
+    sr: document.getElementById('unlockHoldSr')
+  };
+  return UNLOCK_UI;
+}
+function unlockHoldInfo() {
+  return {
+    active: HOLD.active, src: HOLD.src, ticks: HOLD.ticks,
+    elapsed: HOLD.active ? Math.round(performance.now() - HOLD.t0) : 0,
+    num: HOLD.lastN, frac: +HOLD.frac.toFixed(3), durationMs: UNLOCK_HOLD_MS
+  };
+}
+function updateTopHint() {
+  const E = unlockEls();
+  const atTop = !!UI.inpHeight && parseInt(UI.inpHeight.value, 10) >= 850 && !isSpaceUnlocked() && !game.spaceMode && game.state === 'ready';
+  if (E.ctrl) E.ctrl.classList.toggle('at-top', atTop && !HOLD.active);
+}
+function setHoldNum(n) {
+  const E = unlockEls();
+  if (E.num) {
+    E.num.textContent = String(n);
+    E.num.classList.remove('pop'); void E.num.offsetWidth; E.num.classList.add('pop');
+  }
+  if (E.sr) E.sr.textContent = n + '초';
+}
+function showHoldUI(show) {
+  const E = unlockEls();
+  if (E.ctrl) E.ctrl.classList.toggle('holding', !!show);
+  if (UI.inpHeight) UI.inpHeight.classList.toggle('holding', !!show);
+  if (E.box) { E.box.classList.toggle('show', !!show); E.box.setAttribute('aria-hidden', show ? 'false' : 'true'); }
+  if (E.fg) E.fg.style.strokeDashoffset = UNLOCK_RING_C.toFixed(2);
+}
+function beginUnlockHold(src) {
+  if (HOLD.active || isSpaceUnlocked() || game.spaceMode || game.state !== 'ready') return false;
+  if (!UI.inpHeight || parseInt(UI.inpHeight.value, 10) < 850) return false;
+  HOLD.active = true; HOLD.t0 = performance.now(); HOLD.src = src || 'pointer'; HOLD.frac = 0; HOLD.lastN = 3; HOLD.ticks = 0;
+  showHoldUI(true);
+  if (unlockEls().ctrl) unlockEls().ctrl.classList.remove('at-top');
+  setHoldNum(3);
+  try { AudioEngine.unlock(); AudioEngine.unlockTick(3); } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate(16); } catch (e) {}
+  cancelAnimationFrame(HOLD.raf);
+  clearTimeout(HOLD.timer);
+  HOLD.raf = requestAnimationFrame(unlockHoldLoop);
+  // rAF가 느린 환경(소프트웨어 렌더링·백그라운드 탭)에서도 정확한 3초에 완료되도록 타이머 백업
+  HOLD.timer = setTimeout(() => { finishHoldDue(); }, UNLOCK_HOLD_MS + 2);
+  return true;
+}
+function finishHoldDue() {
+  if (!HOLD.active) return false;
+  if (performance.now() - HOLD.t0 < UNLOCK_HOLD_MS) return false;
+  completeUnlockHold();
+  return true;
+}
+function unlockHoldLoop() {
+  if (!HOLD.active) return;
+  const E = unlockEls();
+  const elapsed = performance.now() - HOLD.t0;
+  const frac = clamp(elapsed / UNLOCK_HOLD_MS, 0, 1);
+  HOLD.frac = frac;
+  const n = Math.max(1, Math.ceil(3 * (1 - frac) - 1e-6));
+  if (n !== HOLD.lastN && frac < 1) {
+    HOLD.lastN = n; HOLD.ticks++;
+    setHoldNum(n);
+    try { AudioEngine.unlockTick(n); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(16); } catch (e) {}
+  }
+  if (E.fg) E.fg.style.strokeDashoffset = (UNLOCK_RING_C * (1 - frac)).toFixed(2);
+  if (frac >= 1) { completeUnlockHold(); return; }
+  if (game.state !== 'ready' || parseInt(UI.inpHeight.value, 10) < 850) { cancelUnlockHold(); return; }
+  HOLD.raf = requestAnimationFrame(unlockHoldLoop);
+}
+function cancelUnlockHold() {
+  if (!HOLD.active) return;
+  HOLD.active = false; HOLD.frac = 0; HOLD.lastN = 0;
+  cancelAnimationFrame(HOLD.raf); HOLD.raf = 0; clearTimeout(HOLD.timer); HOLD.timer = 0;
+  showHoldUI(false);
+  updateTopHint();
+}
+function completeUnlockHold() {
+  HOLD.active = false; HOLD.frac = 1;
+  cancelAnimationFrame(HOLD.raf); HOLD.raf = 0; clearTimeout(HOLD.timer); HOLD.timer = 0;
+  showHoldUI(false);
+  unlockSpaceNow();
+}
+function unlockSpaceNow() {
+  if (isSpaceUnlocked()) { syncSpaceUI(); return; }
+  markSpaceUnlocked();
+  try { AudioEngine.unlock(); AudioEngine.unlockFanfare(); } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate([30, 40, 90]); } catch (e) {}
+  tweenSpaceFlash();
+  showSpaceBanner('🚀 ORBIT UNLOCKED! 카르만 라인 돌파!', 2600);
+  syncSpaceUI();
+  setSpaceMode(true);
+}
+function bindUnlockHold() {
+  const inp = UI.inpHeight; if (!inp) return;
+  let downId = null, keyHeld = false, swallowClickUntil = 0;
+  const isTop = () => parseInt(inp.value, 10) >= 850;
+  const eligible = () => game.state === 'ready' && !isSpaceUnlocked() && !game.spaceMode;
+  // v4.1: 해금이 끝난 순간에도 손가락이 슬라이더에 닿아 있으면, 손을 뗄 때 브라우저가 만든 합성 click 이
+  //       바로 아래 새로 나타난 '🚀 우주 모드' 토글 버튼에 떨어져 방금 켜진 우주 모드를 OFF 로 되돌린다.
+  //       해금 직후의 그 한 번의 click 을 캡처 단계에서 삼킨다.
+  window.addEventListener('click', (e) => {
+    if (performance.now() < swallowClickUntil) { e.preventDefault(); e.stopPropagation(); swallowClickUntil = 0; }
+  }, true);
+  inp.addEventListener('pointerdown', (e) => {
+    if (downId !== null) return;
+    downId = e.pointerId;
+    if (!eligible()) return;
+    if (isTop()) beginUnlockHold('pointer');
+  });
+  inp.addEventListener('input', () => {
+    const v = parseInt(inp.value, 10);
+    updateTopHint();
+    if (v >= 850 && (downId !== null || keyHeld) && eligible()) {
+      if (!HOLD.active) beginUnlockHold(downId !== null ? 'pointer' : 'key');
+    } else if (v < 850) {
+      cancelUnlockHold();
+    }
+  });
+  const onRelease = (e) => {
+    if (downId === null) return;
+    if (e && e.pointerId != null && e.pointerId !== downId) return;
+    downId = null;
+    // 3초를 이미 채웠으면 프레임이 느려서 아직 완료 처리 전이어도 해금으로 인정 (정확히 3.0초 경계)
+    if (finishHoldDue()) { swallowClickUntil = performance.now() + 400; return; }
+    if (isSpaceUnlocked()) swallowClickUntil = performance.now() + 400;
+    cancelUnlockHold();
+  };
+  window.addEventListener('pointerup', onRelease);
+  window.addEventListener('pointercancel', onRelease);
+  window.addEventListener('blur', () => { downId = null; keyHeld = false; cancelUnlockHold(); });
+  // 키보드 접근성: 최댓값에서 →/↑/End/PageUp 를 누르고 있는 경우도 동일하게 취급
+  inp.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'End' && e.key !== 'PageUp') return;
+    if (!eligible()) return;
+    keyHeld = true;
+    if (isTop() && !HOLD.active) beginUnlockHold('key');
+  });
+  window.addEventListener('keyup', (e) => {
+    if (!keyHeld) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'End' || e.key === 'PageUp' || e.key === 'Tab' || e.key === 'Escape') {
+      keyHeld = false; cancelUnlockHold();
+    }
+  });
+  inp.addEventListener('contextmenu', (e) => { if (HOLD.active) e.preventDefault(); });
+  updateTopHint();
+}
 
 const SPACE_SEQ = { active: false, timers: [], hideT: 0 };
 // ---- v4.0 DOM 연출 트윈 (CSS 키프레임 대신 rAF 기반 인라인 스타일 — 헤드리스에서도 확실히 보이게)
@@ -199,23 +367,8 @@ HOOKS.domBoom = () => { try { tweenBoomFlash(); tweenBoomBanner(); } catch (e) {
 HOOKS.domRingToast = (text) => { try { tweenRingToast(text); } catch (e) {} };
 
 function startUnlockSequence() {
-  if (SPACE_SEQ.active || isSpaceUnlocked()) return;
-  SPACE_SEQ.active = true;
-  markSpaceUnlocked();
-  try { AudioEngine.unlock(); } catch (e) {}
-  let n = 3;
-  showSpaceBanner(String(n));
-  const tick = setInterval(() => {
-    n--;
-    if (n > 0) { showSpaceBanner(String(n)); return; }
-    clearInterval(tick);
-    SPACE_SEQ.active = false;
-    tweenSpaceFlash();
-    showSpaceBanner('🚀 ORBIT UNLOCKED! 카르만 라인 돌파!', 2300);
-    try { AudioEngine.unlockFanfare(); } catch (e) {}
-    syncSpaceUI();
-    setSpaceMode(true);
-  }, 340);
+  // v4.1: 기존 즉시 해금(검증용) — 연출 없이 바로 영구 해금 + 우주 모드 진입
+  unlockSpaceNow();
 }
 
 // ------------------------------------------------------------------ 사운드 버튼 UI
@@ -555,35 +708,8 @@ function bindInputs() {
   window.addEventListener('touchmove', handleInputMove, { passive: false });
 
   UI.inpHeight.addEventListener('input', () => { if (game.state === 'ready') resetGame(false); });
-  // v4.0 이스터에그 (1): 높이 슬라이더를 850m까지 1.8초 안에 2번 이상 빠르게 올림
-  let topHits = [];
-  UI.inpHeight.addEventListener('input', () => {
-    const v = parseInt(UI.inpHeight.value, 10);
-    if (v >= 850 && game.state === 'ready' && !isSpaceUnlocked()) {
-      const now = performance.now();
-      topHits = topHits.filter(t => now - t <= 1900);
-      topHits.push(now);
-      if (topHits.length >= 2) { topHits = []; startUnlockSequence(); }
-    }
-  });
-  // v4.0 이스터에그 (2): 높이 숫자 표시 또는 슬라이더 끝 828 부르즈 라벨 더블탭/더블클릭 (850m 근거리)
-  const dblTargets = [UI.lblHeight, document.querySelector('.ticks span:last-child')].filter(Boolean);
-  for (const el of dblTargets) {
-    el.style.cursor = 'pointer';
-    el.addEventListener('dblclick', (e) => {
-      const v = parseInt(UI.inpHeight.value, 10);
-      if (v >= 840 && game.state === 'ready' && !isSpaceUnlocked()) { e.preventDefault(); startUnlockSequence(); }
-    });
-    let lastTap = 0;
-    el.addEventListener('pointerup', (e) => {
-      const now = performance.now();
-      if (now - lastTap < 430) {
-        lastTap = 0;
-        const v = parseInt(UI.inpHeight.value, 10);
-        if (v >= 840 && game.state === 'ready' && !isSpaceUnlocked()) { e.preventDefault(); startUnlockSequence(); }
-      } else lastTap = now;
-    });
-  }
+  // v4.1 우주 이스터에그: 850m 끝에서 3초 홀드 (기존 빠른 2회 상승·더블탭 해금은 제거)
+  bindUnlockHold();
   if (UI.btnSpace) {
     UI.btnSpace.addEventListener('pointerdown', (e) => e.stopPropagation());
     UI.btnSpace.addEventListener('click', (e) => {
@@ -662,9 +788,12 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.0',
+  version: 'v4.1',
   get game() { return game; }, P,
   GFX,
+  // v4.1 850m 3초 홀드 해금 검증 핸들
+  unlockHold: unlockHoldInfo,
+  cancelHold: () => { cancelUnlockHold(); return unlockHoldInfo(); },
   // v4.0 우주 모드 검증 핸들
   spaceInfo: () => spaceInfo(),
   space: () => spaceInfo(),
@@ -747,6 +876,7 @@ window.__sky = {
     ringChime: (combo) => AudioEngine.ringChime(combo == null ? 1 : combo),
     sonicBoom: () => AudioEngine.sonicBoom(),
     unlockFanfare: () => AudioEngine.unlockFanfare(),
+    unlockTick: (n) => AudioEngine.unlockTick(n == null ? 3 : n),
     spaceMix: (s, p, sl) => AudioEngine.spaceMix(s, p, sl),
     spaceStart: () => AudioEngine.spaceStart(),
     spaceStop: () => AudioEngine.spaceStop(),

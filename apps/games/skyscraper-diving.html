@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
-  <!-- v4.0 — 히든 우주 모드(100km 카르만 라인→재진입→성층권→도심) · 우주왕복선 · 소닉붐 응축 원뿔 · 재진입 플라즈마 · 수증기 입수 · 공중 링 · 최고 기록 -->
+  <!-- v4.1 — 850m 3초 홀드 해금(3→2→1 카운트다운·원형 게이지·틱 사운드) · 토성 고리 UV 수정 · 별빛 독립 셰이더(달·토성) · 폴리싱 -->
   <!-- SEO & Primary Meta Tags -->
   <meta name="description" content="850m 초고층 빌딩에서의 아찔한 낙하 물리 시뮬레이션 인터랙티브 웹 게임 — 히든 우주 모드(100km 카르만 라인→재진입→소닉붐) 포함" />
   <meta name="keywords" content="스카이스크래퍼 다이빙, HTML5 게임, 3D 게임, 물리 시뮬레이터, 웹게임" />
@@ -119,6 +119,33 @@
     .hud-reentry{margin-top:5px; text-align:center; font-size:10px; font-weight:900; color:#fff; background:linear-gradient(90deg,#dc2626,#f97316,#dc2626); border-radius:6px; padding:2px 4px 1px; letter-spacing:.05em; opacity:0; transform:scale(.9); transition:opacity .15s, transform .15s; white-space:nowrap;}
     .hud-reentry.show{opacity:1; transform:scale(1); animation:reentryPulse .5s ease-in-out infinite alternate;}
     @keyframes reentryPulse{from{box-shadow:0 0 0 rgba(249,115,22,0);} to{box-shadow:0 0 11px rgba(249,115,22,.95);}}
+
+    /* ---------- v4.1 850m 3초 홀드 해금 (카운트다운·원형 게이지·슬라이더 글로우) ---------- */
+    .height-ctrl{position:relative;}
+    .height-ctrl.at-top input[type=range]::-webkit-slider-thumb{animation:topSpark 1.7s ease-in-out infinite;}
+    .height-ctrl.at-top input[type=range]::-moz-range-thumb{animation:topSpark 1.7s ease-in-out infinite;}
+    @keyframes topSpark{0%,100%{box-shadow:0 0 6px rgba(147,197,253,.55);} 50%{box-shadow:0 0 15px 3px rgba(217,70,239,.8); border-color:#e879f9;}}
+    input[type=range].holding::-webkit-slider-runnable-track{background:linear-gradient(90deg,#6366f1,#c084fc); box-shadow:0 0 10px rgba(192,132,252,.65);}
+    input[type=range].holding::-webkit-slider-thumb{border-color:#f0abfc; box-shadow:0 0 0 5px rgba(192,132,252,.32), 0 0 18px rgba(217,70,239,.95);}
+    input[type=range].holding::-moz-range-track{background:linear-gradient(90deg,#6366f1,#c084fc);}
+    input[type=range].holding::-moz-range-thumb{border-color:#f0abfc; box-shadow:0 0 0 5px rgba(192,132,252,.32), 0 0 18px rgba(217,70,239,.95);}
+    .height-ctrl.holding .ctrl-lbl,.height-ctrl.holding .ctrl-val{color:#f0abfc; text-shadow:0 0 9px rgba(232,121,249,.85);}
+    .unlock-hold{position:absolute; left:50%; top:52%; transform:translate(-50%,-50%) scale(.86); z-index:6; display:flex; align-items:center; gap:7px; height:44px; padding:0 13px 0 4px; border-radius:999px; pointer-events:none; opacity:0;
+      background:rgba(10,10,40,.94); border:1.6px solid rgba(232,121,249,.92);
+      box-shadow:0 0 0 1px rgba(192,132,252,.35), 0 0 22px rgba(168,85,247,.78), inset 0 0 14px rgba(99,102,241,.45);
+      transition:opacity .14s ease, transform .14s ease;}
+    .unlock-hold.show{opacity:1; transform:translate(-50%,-50%) scale(1);}
+    .uh-ring{width:38px; height:38px; flex:0 0 38px; transform:rotate(-90deg);}
+    .uh-ring circle{fill:none; stroke-width:3.8;}
+    .uh-ring .uh-bg{stroke:rgba(148,163,184,.30);}
+    .uh-ring .uh-fg{stroke:#f0abfc; stroke-linecap:round; stroke-dasharray:97.39; stroke-dashoffset:97.39; filter:drop-shadow(0 0 3px rgba(232,121,249,.95));}
+    .uh-num{position:absolute; left:4px; top:50%; width:38px; transform:translateY(-50%); text-align:center; font-family:'Jua','Noto Sans KR',sans-serif; font-size:21px; line-height:1; font-weight:900; color:#f5d0fe; text-shadow:0 0 10px rgba(232,121,249,.95);}
+    .uh-num.pop{animation:uhPop .34s ease-out 1;}
+    @keyframes uhPop{0%{transform:translateY(-50%) scale(1.55); color:#fff;} 100%{transform:translateY(-50%) scale(1); color:#f5d0fe;}}
+    .uh-txt{display:flex; flex-direction:column; line-height:1.12; white-space:nowrap; padding-right:2px;}
+    .uh-txt b{font-size:11.5px; font-weight:800; color:#f5d0fe; letter-spacing:.02em;}
+    .uh-txt i{font-style:normal; font-size:9.5px; color:#c4b5fd; font-weight:600;}
+    .uh-sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap;}
 
     /* ---------- v4.0 우주 모드 토글 (높이 패널) ---------- */
     .space-toggle{display:flex; align-items:center; gap:6px; width:100%; min-height:30px; padding:0 10px; border-radius:11px; border:1.3px solid rgba(147,197,253,.45); background:linear-gradient(90deg,rgba(30,58,138,.55),rgba(76,29,149,.55)); color:#dbeafe; font-size:12px; font-weight:800; letter-spacing:.02em; transition:transform .1s, box-shadow .2s;}
@@ -274,6 +301,11 @@
       .space-banner{font-size:clamp(20px, 6.2vw, 34px); white-space:normal; width:calc(100% - 20px);}
       .boom-banner{font-size:clamp(16px, 4.6vw, 24px);}
       .ring-toast{font-size:11.5px; top:46px; padding:3px 10px 2px;}
+      .unlock-hold{height:36px; padding:0 10px 0 3px; gap:5px;}
+      .uh-ring{width:30px; height:30px; flex-basis:30px;}
+      .uh-num{left:3px; width:30px; font-size:17px;}
+      .uh-txt b{font-size:10px;}
+      .uh-txt i{font-size:8.5px;}
       .space-toggle{min-height:26px; font-size:11px; border-radius:9px;}
       .space-toggle .st-ic{font-size:12px;}
       .space-toggle .st-state{font-size:9px; padding:1px 6px;}
@@ -460,13 +492,20 @@
     <aside id="sidebar">
       <div class="glass-panel">
         <!-- 1. 높이 설정 (850m까지) -->
-        <div class="ctrl">
+        <div class="ctrl height-ctrl" id="heightCtrl">
           <div class="ctrl-head">
             <label class="ctrl-lbl" for="inp-height"><span>📏</span> 다이빙 높이</label>
             <span id="lbl-height" class="ctrl-val">850m</span>
           </div>
           <input type="range" id="inp-height" min="10" max="850" step="10" value="100">
           <div class="ticks"><span>10 다이빙대</span><span>93 여신상</span><span>300 에펠</span><span>555 롯데</span><span>828 부르즈</span></div>
+          <!-- v4.1: 850m 3초 홀드 해금 오버레이 (3→2→1 + 원형 게이지) -->
+          <div id="unlockHold" class="unlock-hold" aria-hidden="true">
+            <svg class="uh-ring" viewBox="0 0 40 40" aria-hidden="true"><circle class="uh-bg" cx="20" cy="20" r="15.5"/><circle id="unlockRingFg" class="uh-fg" cx="20" cy="20" r="15.5"/></svg>
+            <span id="unlockNum" class="uh-num">3</span>
+            <span class="uh-txt"><b id="unlockHoldLbl">850m 유지 — 놓지 마세요!</b><i id="unlockHoldSub">3초 버티면 우주가 열려요</i></span>
+            <span id="unlockHoldSr" class="uh-sr" aria-live="polite"></span>
+          </div>
         </div>
 
         <!-- v4.0 히든 우주 모드 토글 (해금 후 영구 노출) -->
@@ -516,7 +555,7 @@
           <strong>💡 플레이 팁</strong>
           꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!<br>
           🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)<br>
-          🚀 <b>히든 우주 모드</b>: 850m에서 높이를 2번 빠르게 올리거나 높이 숫자를 더블탭!
+          🚀 <b>히든 우주 모드</b>: 슬라이더를 850m 끝까지 올린 채 3초만 꾹 버티면 열려요!
         </div>
       </div>
 

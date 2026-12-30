@@ -14,7 +14,7 @@ const S = {
   nodes: 0, whooshes: 0, bubbles: 0, surfaces: 0, results: 0, errors: 0,
   splashes: [], lastSplash: null, underOn: false, windOn: false,
   // v4.0 우주/재진입/소닉붐/링/해금/수증기 카운터
-  sonicBooms: 0, ringChimes: 0, unlocks: 0, steams: 0, lastSonic: null, lastRing: null
+  sonicBooms: 0, ringChimes: 0, unlocks: 0, steams: 0, unlockTicks: 0, lastTick: null, lastSonic: null, lastRing: null
 };
 
 const WET_OUT = 0.42;       // 야외 리버브 기본 웻 레벨
@@ -309,6 +309,23 @@ export const AudioEngine = {
       this._noiseBurst({ t: t + 0.02, dur: 0.22, type: 'white', ftype: 'highpass', f0: 6000, f1: 9000, q: 0.7, gain: 0.03, attack: 0.02 });
       S.ringChimes++; S.lastRing = { combo: c, base: +base.toFixed(1), at: Date.now() };
     } catch (e) { S.errors++; }
+  },
+
+  // ---- v4.1 850m 홀드 해금 카운트다운 틱: 3→2→1 한 칸씩 올라가는 맥박 블립 (짧은 트라이앵글 + 벨 + 공기 틱)
+  unlockTick(n) {
+    if (!this._ensure()) return false;
+    this.unlock();
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    try {
+      const k = Math.max(1, Math.min(3, n | 0 || 1));
+      const f = k === 3 ? 493.88 : (k === 2 ? 622.25 : 783.99);
+      this._subThump({ t, f0: 140, f1: 70, dur: 0.09, gain: 0.05 });
+      this._tone({ t: t + 0.004, f0: f, f1: f * 1.18, dur: 0.17, gain: 0.05, type: 'triangle', lp: 3000, attack: 0.004 });
+      this._bell({ t: t + 0.012, f0: f * 2, dur: 0.24, gain: 0.014 });
+      this._noiseBurst({ t, dur: 0.035, type: 'white', ftype: 'highpass', f0: 3600, f1: 5200, q: 0.8, gain: 0.018, attack: 0.001 });
+      S.unlockTicks++; S.lastTick = { n: k, f: +f.toFixed(2), at: Date.now() };
+    } catch (e) { S.errors++; }
+    return true;
   },
 
   // ---- v4.0 우주 해금 팡파르: 상승 신스 아르페지오 + 리저 + 알림 벨
@@ -732,7 +749,7 @@ export const AudioEngine = {
   },
 
   // ---- 검증/디버그용
-  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, lastSonic: S.lastSonic, lastRing: S.lastRing }; },
+  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, unlockTicks: S.unlockTicks, lastTick: S.lastTick, lastSonic: S.lastSonic, lastRing: S.lastRing }; },
   info() {
     let windGain = 0, windFreq = 0, masterGain = 0, muffleFreq = 0, ctxState = 'none';
     let wetGain = 0, dryGain = 0, revSend = 0, irLen = 0, hasConv = false, convolverBuf = false;
