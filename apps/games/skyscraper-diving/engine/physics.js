@@ -4,17 +4,19 @@
    + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
    + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 import { updateRecords, recordsText } from './records.js';
 
 // ------------------------------------------------------------------ Game State (원본 + 3D 보조 필드)
 export let game = {
-  state: 'ready', // ready, diving, finished
+  state: 'ready', // ready, spring(v4.4 제자리 점프 타이밍), diving, finished
   timeScale: 1.0,
   slowMotion: SLOW.defaultOn,   // v3.1: 저속모드 기본 ON
   cameraMode: 'auto',
   spaceMode: false,             // v4.0 히든 우주 모드
+  // v4.4 제자리 점프(스프링보드 반동 타이밍) 상태
+  spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 },
   space: { heat: 0, maxMach: 0, sonicDone: false, charred: false, steam: null, spins: 0 },
   rings: { list: [], combo: 0, best: 0, bonus: 0, passed: 0, total: 0 },
 
@@ -106,6 +108,8 @@ export function resetGame(fullReset = true) {
   game.diver.spinDir = 1; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0; game.diver.spinTotal = 0;
   game.diver.yaw = 0;
   game.diveClock = 0;
+  // v4.4 제자리 점프 상태 초기화
+  Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 });
   // v4.0 우주 상태·링 초기화
   game.space.heat = 0; game.space.maxMach = 0; game.space.sonicDone = false; game.space.charred = false; game.space.steam = null; game.space.spins = 0;
   game.rings.combo = 0; game.rings.best = 0; game.rings.bonus = 0; game.rings.passed = 0; game.rings.total = 0;
@@ -128,8 +132,66 @@ export function resetGame(fullReset = true) {
   if (W3D.ok && HOOKS.onReset3D) HOOKS.onReset3D(heightMeters);
 }
 
-export function startDive() {
+// ------------------------------------------------------------------ v4.4 제자리 점프(스프링보드 반동 타이밍)
+// DIVE! → 짧은 SPRING JUMP! 구간(2회 펌프, 최대 2.3초) → 타이밍 결과에 따른 도약 높이 보너스와 함께 발사.
+//  · PERFECT(둘 다) → +35% · GOOD(둘 다 PERFECT/GOOD, MISS 없음) → +15% · MISS/타임아웃 → +0%(기존 도약과 동일)
+//  · 타임아웃 시 MISS로 자동 발사 → 게임이 멈추지 않는다.
+//  · opts.skipSpring = true 이면 타이밍 구간 없이 기존과 동일한 도약(0%)으로 바로 출발(검증·빠른 플레이용).
+export function combineSpringGrades(grades) {
+  if (!grades.length) return 'miss';
+  if (grades.every(g => g === 'perfect')) return 'perfect';
+  if (grades.every(g => g === 'perfect' || g === 'good')) return 'good';
+  return 'miss';
+}
+
+export function startDive(opts) {
   if (game.state !== 'ready') return;
+  if (opts && opts.skipSpring) { beginLaunch(0, 'miss', true); return; }
+  const sp = game.spring;
+  sp.active = true; sp.skipped = false; sp.stage = 0; sp.t = 0; sp.needle = 0; sp.grades = [];
+  sp.bonus = 0; sp.grade = 'miss'; sp.launched = false; sp.done = false; sp.dip = 0; sp.kick = 0;
+  sp.lastGrade = null; sp.lastGradeLife = 0; sp.lastBonus = 0; sp.ringShown = 0;
+  game.state = 'spring';
+  if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
+  if (HOOKS.audioSpringStart) { try { HOOKS.audioSpringStart(sp.stage); } catch (e) {} }
+}
+
+// 화면 탭/클릭/스페이스 — 현재 바늘 위치로 이번 펌프 등급을 판정
+// (games.onlySpring=1 로 테스트에서 등급을 지정해 호출할 수 있게 강제 등급 인자도 받는다)
+export function springTap(forceGrade) {
+  const sp = game.spring;
+  if (game.state !== 'spring' || !sp.active) return null;
+  let grade = forceGrade;
+  if (grade !== 'perfect' && grade !== 'good' && grade !== 'miss') {
+    const d = Math.abs(sp.needle - SPRING.center);
+    grade = d <= SPRING.perfect ? 'perfect' : (d <= SPRING.good ? 'good' : 'miss');
+  }
+  return resolveSpringStage(grade);
+}
+
+function resolveSpringStage(grade) {
+  const sp = game.spring;
+  sp.grades.push(grade);
+  sp.lastGrade = grade; sp.lastGradeLife = 0.9;
+  sp.kick = grade === 'perfect' ? 1 : (grade === 'good' ? 0.55 : 0);
+  if (HOOKS.audioSpringHit) { try { HOOKS.audioSpringHit(grade, sp.stage); } catch (e) {} }
+  if (HOOKS.onSpringHit) { try { HOOKS.onSpringHit(grade, sp.stage); } catch (e) {} }
+  if (sp.stage < SPRING.stages - 1) {
+    sp.stage++; sp.t = 0; sp.needle = 0;
+    if (HOOKS.audioSpringStart) { try { HOOKS.audioSpringStart(sp.stage); } catch (e) {} }
+    return { grade, stage: sp.stage, bonus: null, launched: false };
+  }
+  const finalGrade = combineSpringGrades(sp.grades);
+  const bonus = SPRING.bonus[finalGrade];
+  sp.lastBonus = bonus;
+  beginLaunch(bonus, finalGrade, false);
+  return { grade, stage: sp.stage, bonus, finalGrade, launched: true };
+}
+
+function beginLaunch(bonus, grade, skipped) {
+  const sp = game.spring;
+  sp.active = false; sp.bonus = bonus; sp.grade = grade; sp.launched = true; sp.done = true; sp.skipped = !!skipped;
+  sp.dip = 0; sp.kick = 0;
   game.state = 'diving';
   if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
   game.diveClock = 0;
@@ -153,8 +215,9 @@ export function startDive() {
   const runPower = parseInt(UI.inpRun.value, 10) / 100;
   const rotSkill = parseInt(UI.inpRotSkill.value, 10) / 100;
 
-  // 점프: 높이 뛸수록 체공시간 증가
-  game.diver.vy = -(3 + jumpPower * 5);
+  // 점프: 높이 뛸수록 체공시간 증가 — v4.4 도약 높이 보너스(높이 +B% → 초기 상승 속도 × sqrt(1+B))
+  const heightMul = Math.sqrt(1 + (bonus || 0));
+  game.diver.vy = -(3 + jumpPower * 5) * heightMul;
   game.diver.vx = (2 + runPower * 4) * game.diver.direction;
 
   let spinDir = 1;
@@ -167,7 +230,18 @@ export function startDive() {
   game.diver.spinDir = spinDir; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0;
 
   if (HOOKS.audioDiveStart) HOOKS.audioDiveStart();
+  if (HOOKS.audioSpringLaunch) { try { HOOKS.audioSpringLaunch(grade, bonus); } catch (e) {} }
   if (W3D.ok && HOOKS.onStartDive3D) HOOKS.onStartDive3D();
+}
+
+export function springInfo() {
+  const sp = game.spring;
+  return {
+    state: game.state, active: !!sp.active, stage: sp.stage, stages: SPRING.stages, t: +sp.t.toFixed(3), dur: SPRING.stageDur,
+    needle: +sp.needle.toFixed(4), grades: sp.grades.slice(), bonus: sp.bonus, grade: sp.grade, launched: !!sp.launched, skipped: !!sp.skipped,
+    center: SPRING.center, perfect: SPRING.perfect, good: SPRING.good, dip: +sp.dip.toFixed(3), kick: +sp.kick.toFixed(3),
+    lastGrade: sp.lastGrade, lastGradeLife: +sp.lastGradeLife.toFixed(2), lastBonus: sp.lastBonus
+  };
 }
 
 export function update(rawDt) {
@@ -180,7 +254,17 @@ export function update(rawDt) {
   const dt = game.timeScale;
   const rawF = (rawDt || 0.01667) * 60;   // 실시간 프레임 환산 (탭/꾹 판정은 저속모드에서도 실시간 기준)
 
-  if (game.state === 'diving') {
+  if (game.state === 'spring') {
+    // v4.4 제자리 점프: 바늘 왕복 + 타임아웃 MISS 자동 진행 (저속모드와 무관한 실시간 기준)
+    const sp = game.spring; const dtR = rawDt || 0.01667;
+    sp.t += dtR;
+    const u = clamp(sp.t / SPRING.stageDur, 0, 1);
+    sp.needle = 1 - Math.abs(1 - 2 * u);            // 0 → 1(피크) → 0 왕복
+    sp.dip = -0.20 * Math.pow(sp.needle, 1.35);     // 무릎 굽힘·보드 휨 (아래로)
+    if (sp.kick > 0) sp.kick = Math.max(0, sp.kick - dtR * 3.4);   // 탭 직후 튕겨 오르는 반동
+    if (sp.lastGradeLife > 0) sp.lastGradeLife = Math.max(0, sp.lastGradeLife - dtR);
+    if (sp.active && sp.t >= SPRING.stageDur) resolveSpringStage('miss');
+  } else if (game.state === 'diving') {
     game.diveClock += dt;
     const dv = game.diver;
     const touching = game.input.isTouching;
@@ -361,6 +445,21 @@ export function bodyLowY(a) {
   return Math.min(hy * BODY_EXT.head, -hy * BODY_EXT.foot, -BODY_EXT.radius);
 }
 
+// v4.4 결과 1줄 코칭 — evaluateEntry 결과(E)와 입수각 오차 deg로 플레이어 눈높이의 한 줄 조언을 고른다.
+//  · 머리부터: 0~5° 완벽 / 6~20° 아깝다 / 21~39° 탭탭탭 제안
+//  · 배·등 치기(E.flat): 떨어진 자세 + 손 떼는 시점 조언  · 발부터: 반 바퀴 더 돌리기 제안
+export function coachFor(E, deg) {
+  const d = Math.round(E && E.errDeg != null ? E.errDeg : deg);
+  // 40~115° 누운 입수(배치기·등치기 포함) — 머리가 약간 아래라도 기울지 않고 누우면 이 문구를 준다
+  if (E && E.flat) return '앗, 배/등으로 떨어졌어요! 조금 일찍(또는 늦게) 손을 떼 보세요';
+  if (E && E.headFirst) {
+    if (d <= 5) return '완벽한 수직 입수! 물결 하나 안 났어요';
+    if (d <= 20) return '아깝다! ' + d + '°만 더 숙였으면 만점권!';
+    return '입수 직전에 탭탭탭으로 조금만 더 맞춰 보세요';
+  }
+  return '발부터 들어갔어요! 반 바퀴만 더 돌리거나 일찍 떼면 머리 입수!';
+}
+
 export function handleEntry() {
   game.state = 'finished';
   if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
@@ -419,10 +518,16 @@ export function handleEntry() {
   const charred = space && E.flat;
   const steam = space && game.space.heat > 0.18;
   game.space.charred = charred; game.space.steam = steam || null;
+  // v4.4 결과 1줄 코칭 — 플레이어 눈높이의 구체적 조언 (+ 도약 보너스 문구)
+  const coachText = coachFor(E, deg);
+  const spInfo = game.spring;
+  const springBonus = spInfo && spInfo.skipped ? 0 : (spInfo ? spInfo.bonus : 0);
+  const springGrade = spInfo && spInfo.skipped ? 'miss' : (spInfo ? spInfo.grade : 'miss');
   game.entry = {
     score: rawScore, scoreShown: score, diffDeg: deg, tiltDeg: Math.round(E.tiltDeg), spineBendDeg: +(spineBend * 180 / Math.PI).toFixed(1),
     isRipEntry, mood, bellyflop, backflop: E.flat && E.backFlop, flat: E.flat, feetFirst: E.feetFirst, reaction, badge,
-    space, charred, steam, flopType: E.flopType
+    space, charred, steam, flopType: E.flopType,
+    coach: coachText, springBonus, springGrade, springText: springBonus > 0 ? ('도약 +' + Math.round(springBonus * 100) + '%') : ''
   };
   const entryRef = game.entry;
   if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType, charred);
@@ -455,6 +560,13 @@ export function handleEntry() {
     if (UI.resBadge) UI.resBadge.innerText = badge;
 
     UI.resAngle.innerText = `${deg}°`;
+    // v4.4 결과 1줄 코칭 + 도약 보너스 배지
+    if (UI.resCoach) UI.resCoach.innerText = entryRef.coach || coachFor(E, deg);
+    if (UI.resSpring) {
+      const sb = entryRef.springBonus || 0;
+      UI.resSpring.classList.toggle('hidden', !(sb > 0));
+      UI.resSpring.innerText = sb > 0 ? ('🚀 ' + entryRef.springText) : '';
+    }
 
     // 수심 업데이트 루프에서 최종 수심 갱신하도록 함
     const checkDepthInterval = setInterval(() => {
@@ -609,6 +721,8 @@ export function pxToWX(px) { return (px - game.board.x) / P.meterScale; }
 export function pxToWY(py) { return (game.waterLevel - py) / P.meterScale; }
 export function diverVisY() {
   if (game.state === 'ready') return game.totalHeightMeters + 0.99;
+  // v4.4 제자리 점프: 보드 끝에서 무릎 굽힐 때 내려앉고, 탭하면 탄성으로 살짝 튀어오른다
+  if (game.state === 'spring') { const sp = game.spring; return game.totalHeightMeters + 0.99 + (sp ? (sp.dip + sp.kick * 0.16) : 0); }
   let y = pxToWY(game.diver.y);
   if (game.state === 'diving') y += lerp(-1.51, 0, smoothstep(0, 12, game.diveClock));
   return y;

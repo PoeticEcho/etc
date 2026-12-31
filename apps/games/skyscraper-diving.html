@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
+  <!-- v4.4 — 제자리 점프(스프링보드 반동 타이밍: 2회 펌프 PERFECT +35% / GOOD +15% / MISS +0%) · 낮·노을·야경 시간대 스위치(도시 창문·롯데·부르즈·에펠 황금 투광·여신상 횃불·수영장 수중 조명) · 낙하 중 실시간 입수각 미니 게이지 · 결과 1줄 코칭 -->
   <!-- v4.3-s3 (3단계 P2) — 에펠탑 4개 다리 석조 교각 받침대(지면 y=0.2 정확 안착·접지 오차 0) + 하단 10~57m 4면 X자 철골 격자 + 다리 4개 사선 철골 케이지 · 올림픽 다이빙대 3면 안전 난간 + 뒤쪽 사다리(발판·손잡이, 데크 접지) · 도심 빌딩 64동 배치 SAT 최소 간격 4m·수영장 데크 안전 반경 110m 검증(관통 0·침범 0), 파사드 4면 벽 전용으로 옥상 창문 텍스처 제거 + 방수 루프 슬래브(cityRoof) · 플레이어 타워 기둥을 수영장 바닥(-13.45m)까지 연장 + 수중 풋팅 패드 -->
   <!-- v4.3-s2 (2단계 P1) — 여신상 마감(왼팔 소매-팔 단일 연속 매듭으로 어깨 틈 제거 · 뒷허리 타원 매듭 → 세로 망토 주름·대각선 드레이프 · 얼굴 로프트 변위 조각: 직선 콧대·눈썹 융기·눈두덩·눈알·입술·턱선) · 거리 기반 대기 안개(uHaze) + 물 평면을 수영장 원판으로 축소해 원경 z-fighting 0 · 롯데월드타워 크라운 반투명 유리+V자 개구부·내부 프레임, 곡면 밀착 V 슬릿, 사선 다이아그리드, x 209→300(10m 시야 확보) · 부르즈 할리파 1024² 유리 커튼월 파사드·세트백 파라펫 림·다단 첨탑·점멸 항공장애등 -->
   <!-- v4.3-s1 (1단계 P0) — 자유의 여신상 전면 재조형(정판·왼팔 로브 밖 3D 배치·JULY IV MDCCLXXVI 정판면 · 원호 128° 3D 왕관 7광선 밀착 · 얼굴/머리카락/번 조형 · 14키 매끄러운 로브 드레이프·그리스 주름·스톨라·망토 매듭 · 이음매 없는 팔·손가락·3단 불꽃 콘·받침대 collar 정리) · 도심 지면 반지름 1200→1800m 확장으로 부르즈 할리파 접지 -->
@@ -201,6 +202,58 @@
     .res-line{flex-basis:100%; font-size:10.5px; color:#475569; font-weight:600;}
     .res-line b{color:#2563eb; font-weight:900;}
 
+    /* ---------- v4.4 시간대 스위치 (낮 · 노을 · 야경) ---------- */
+    .tod-chip{position:absolute; right:98px; top:12px; z-index:12; display:inline-flex; align-items:center; gap:4px; height:32px; padding:0 11px 1px 8px; border-radius:16px; white-space:nowrap;
+      background:linear-gradient(180deg,rgba(30,52,98,.92),rgba(14,26,58,.92)); border:1.5px solid rgba(170,210,255,.62); color:#eaf3ff; font-size:12.5px; font-weight:800; line-height:1;
+      box-shadow:0 3px 8px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.24); transition:transform .1s, background .15s;}
+    .tod-chip:active{transform:scale(.95);}
+    .tod-chip span:first-child{font-size:14px; line-height:1;}
+    .tod-chip[data-tod="sunset"]{background:linear-gradient(180deg,rgba(168,70,70,.94),rgba(84,38,84,.94)); border-color:rgba(255,200,150,.82); color:#ffe6c8;}
+    .tod-chip[data-tod="night"]{background:linear-gradient(180deg,rgba(22,30,74,.96),rgba(6,10,30,.96)); border-color:rgba(160,184,255,.78); color:#dbe6ff;}
+
+    /* ---------- v4.4 제자리 점프 타이밍 오버레이 ---------- */
+    .spring-hud{position:absolute; left:50%; bottom:3.5%; transform:translateX(-50%); z-index:24; width:min(90%, 430px); padding:9px 14px 8px; border-radius:16px; text-align:center; color:#fff; pointer-events:none;
+      background:linear-gradient(180deg,rgba(8,16,44,.88),rgba(4,10,30,.92)); border:1.6px solid rgba(140,210,255,.65); box-shadow:0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.16);
+      -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);}
+    .sj-title{font-family:'Jua','Noto Sans KR',sans-serif; font-size:clamp(18px, 2.6vw, 26px); letter-spacing:.04em; color:#ffe27a; text-shadow:0 0 12px rgba(255,190,60,.75), 0 2px 3px rgba(0,0,0,.6); line-height:1.05;}
+    .sj-sub{font-size:11px; font-weight:700; color:#bfe0ff; margin-top:1px;}
+    .sj-bar{position:relative; height:16px; margin:8px 2px 4px; border-radius:999px; background:linear-gradient(180deg,#0b1732,#15264a); border:1px solid rgba(150,200,255,.42);}
+    .sj-good{position:absolute; top:0; bottom:0; border-radius:999px; background:linear-gradient(180deg,rgba(120,200,255,.55),rgba(60,140,230,.55));}
+    .sj-perfect{position:absolute; top:0; bottom:0; border-radius:999px; background:linear-gradient(180deg,#fff3a8,#ffc21e); box-shadow:0 0 10px rgba(255,200,60,.9);}
+    .sj-needle{position:absolute; top:-6px; bottom:-6px; width:5px; margin-left:-2.5px; left:0%; border-radius:3px; background:#fff; box-shadow:0 0 8px #fff, 0 0 14px rgba(120,200,255,.9);}
+    .sj-needle.hot{background:#ffe066; box-shadow:0 0 10px #fff, 0 0 18px rgba(255,210,60,1);}
+    .sj-meta{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 2px; font-size:11px; font-weight:800;}
+    #sjPump{color:#9fd0ff;}
+    .sj-result{min-height:14px; letter-spacing:.02em; font-weight:900;}
+    .sj-result.perfect{color:#ffe066; text-shadow:0 0 10px rgba(255,200,60,.9);}
+    .sj-result.good{color:#8fd8ff;}
+    .sj-result.miss{color:#ff9b9b;}
+    .sj-ring{position:absolute; left:50%; bottom:1%; z-index:23; width:200px; height:200px; margin-left:-100px; border-radius:50%; pointer-events:none; opacity:0; border:4px solid #ffd84a;
+      box-shadow:0 0 26px rgba(255,210,60,.9), inset 0 0 18px rgba(255,220,90,.7);}
+    .sj-ring.go{animation:sjRing .6s ease-out 1;}
+    @keyframes sjRing{0%{opacity:0; transform:scale(.3);} 15%{opacity:1;} 100%{opacity:0; transform:scale(2.6);}}
+    .sj-ring i{position:absolute; left:50%; top:50%; width:5px; height:5px; margin:-2.5px; border-radius:50%; background:#ffe680; box-shadow:0 0 8px #ffd84a; opacity:0;}
+    .sj-ring.go i{animation:sjSpark .55s ease-out 1;}
+    .sj-ring i:nth-child(1){--dx:0px; --dy:-78px;} .sj-ring i:nth-child(2){--dx:60px; --dy:-52px; animation-delay:.02s;}
+    .sj-ring i:nth-child(3){--dx:74px; --dy:10px; animation-delay:.04s;} .sj-ring i:nth-child(4){--dx:48px; --dy:62px; animation-delay:.06s;}
+    .sj-ring i:nth-child(5){--dx:-58px; --dy:-50px; animation-delay:.03s;} .sj-ring i:nth-child(6){--dx:-72px; --dy:14px; animation-delay:.05s;}
+    @keyframes sjSpark{0%{opacity:1; transform:translate(0,0) scale(1.2);} 100%{opacity:0; transform:translate(var(--dx), var(--dy)) scale(.4);}}
+
+    /* ---------- v4.4 실시간 입수각 미니 게이지 ---------- */
+    .angle-gauge{position:absolute; right:12px; bottom:27%; z-index:19; width:112px; padding:6px 6px 5px; border-radius:16px; pointer-events:none; text-align:center; color:#e2f2ff;
+      background:rgba(4,12,30,.58); border:1px solid rgba(150,210,255,.38); box-shadow:0 6px 18px rgba(0,0,0,.32); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);}
+    .angle-gauge svg{display:block; width:100%; height:auto;}
+    .ag-val{line-height:1.05; margin-top:1px;}
+    .ag-val b{display:block; font-family:'Jua','Noto Sans KR',sans-serif; font-size:20px; line-height:1.05; color:#4ade80;}
+    .ag-val span{display:block; font-size:10.5px; font-weight:800; color:#4ade80;}
+    .ag-kick{position:absolute; left:8px; top:7px; font-size:8.5px; font-weight:800; color:#9fc6f2; letter-spacing:.04em; opacity:.85;}
+
+    /* ---------- v4.4 결과 1줄 코칭 ---------- */
+    .res-coach-row{display:flex; align-items:center; gap:5px; margin-top:6px; padding:4px 8px; border-radius:9px; background:#eef4ff; color:#1e3a8a; font-size:11.5px; font-weight:800; line-height:1.3;}
+    .res-coach-row .rc-ic{flex:0 0 auto; font-size:12px; line-height:1;}
+    .rc-txt{flex:1 1 auto; min-width:0;}
+    .rc-spring{flex:0 0 auto; padding:1px 6px 0; border-radius:999px; background:#fef3c7; color:#92400e; font-size:10px; font-weight:900; white-space:nowrap;}
+
     /* ---------- 액션 버튼(꾹 눌러서 회전) ---------- */
     #action-btn-area{position:absolute; left:0; bottom:0; width:100%; height:33%; z-index:20; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; padding-bottom:26px; cursor:pointer; touch-action:none;
       background:linear-gradient(to top, rgba(0,0,0,.72) 0%, rgba(0,0,0,0) 100%);}
@@ -208,7 +261,7 @@
     @keyframes pulse{0%,100%{transform:scale(1); opacity:.95;} 50%{transform:scale(1.05); opacity:1;}}
 
     /* ---------- 재시작 버튼 ---------- */
-    #btn-restart-overlay{position:absolute; top:12px; right:112px; z-index:12; background:rgba(30,41,59,.9); border:1px solid #475569; color:#fff; padding:7px 14px; border-radius:12px; font-weight:700; font-size:12.5px; box-shadow:0 4px 14px rgba(0,0,0,.35); backdrop-filter:blur(8px); transition:transform .1s, background .15s;}
+    #btn-restart-overlay{position:absolute; top:12px; right:172px; z-index:12; background:rgba(30,41,59,.9); border:1px solid #475569; color:#fff; padding:7px 14px; border-radius:12px; font-weight:700; font-size:12.5px; box-shadow:0 4px 14px rgba(0,0,0,.35); backdrop-filter:blur(8px); transition:transform .1s, background .15s;}
     #btn-restart-overlay:active{transform:scale(.95);}
 
     /* ---------- 결과 패널 (v2.2: 하단 컴팩트 카드 — HUD·얼굴 비겹침) ---------- */
@@ -376,6 +429,16 @@
       .gfx-auto-row .gfx-auto-lbl{font-size:10px;}
       .gfx-auto-row .ga-sub{font-size:7px;}
       .gfx-open-pill{height:28px; font-size:11px; right:8px; top:8px; padding:0 9px 1px 6px;}
+      .tod-chip{right:8px; top:40px; height:26px; padding:0 9px 1px 6px; font-size:10.5px; border-radius:13px;}
+      .tod-chip span:first-child{font-size:12px;}
+      .spring-hud{padding:7px 10px 6px; border-radius:13px; bottom:2.5%;}
+      .sj-sub{font-size:9.5px;}
+      .sj-meta{font-size:10px;}
+      .sj-bar{height:14px; margin:6px 1px 3px;}
+      .angle-gauge{width:86px; right:8px; bottom:30%; padding:4px 4px 3px; border-radius:13px;}
+      .ag-val b{font-size:16px;} .ag-val span{font-size:9px;} .ag-kick{font-size:7.5px; left:5px; top:5px;}
+      .res-coach-row{font-size:10px; padding:3px 6px; margin-top:4px; gap:4px;}
+      .rc-spring{font-size:8.5px; padding:1px 5px 0;}
       #btn-restart-overlay{right:88px; top:8px; padding:6px 10px; font-size:11px;}
       #hud{top:8px; left:8px;}
       .hud-card{padding:6px 9px; font-size:10px;}
@@ -427,6 +490,8 @@
 
       <!-- ✨ 그래픽 패널 열기 -->
       <button id="btnGfx" class="gfx-open-pill" type="button" aria-label="그래픽 효과 설정" aria-haspopup="dialog" aria-expanded="false"><span class="gi">✨</span><span>그래픽</span></button>
+      <!-- v4.4 시간대 스위치 (낮 → 노을 → 야경 원탭 순환) -->
+      <button id="btn-tod" class="tod-chip" type="button" data-tod="day" aria-label="시간대 변경 (현재 낮)"><span id="tod-ic">☀️</span><span id="tod-text">낮</span></button>
 
       <!-- HUD -->
       <div id="hud" class="hidden">
@@ -453,6 +518,37 @@
         <div class="tuck-pill">꾹 눌러 회전 · 떼면 감속 · 탭탭 각도 맞추기</div>
       </div>
 
+      <!-- v4.4 제자리 점프(스프링보드 반동) 타이밍 UI -->
+      <div id="springHud" class="spring-hud hidden" aria-hidden="true" aria-live="polite">
+        <div id="sjTitle" class="sj-title">SPRING JUMP!</div>
+        <div id="sjSub" class="sj-sub">보드가 휘었다 튕길 때 골드 존을 탭!</div>
+        <div class="sj-bar">
+          <div class="sj-good" style="left:72%; width:28%;"></div>
+          <div class="sj-perfect" style="left:79.5%; width:13%;"></div>
+          <div id="sjNeedle" class="sj-needle"></div>
+        </div>
+        <div class="sj-meta"><span id="sjPump">펌프 1/2</span><span id="sjResult" class="sj-result" aria-live="polite"></span></div>
+      </div>
+      <div id="sjRing" class="sj-ring" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+      <!-- v4.4 실시간 입수각 미니 게이지 (낙하 중에만 표시) -->
+      <div id="angleGauge" class="angle-gauge hidden" aria-hidden="true">
+        <span class="ag-kick">입수각</span>
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(120,150,205,.30)" stroke-width="8"/>
+          <path id="agZoneR" d="" fill="none" stroke="rgba(248,113,113,.55)" stroke-width="8"/>
+          <path id="agZoneY" d="" fill="none" stroke="rgba(250,204,21,.65)" stroke-width="8"/>
+          <path id="agZoneG" d="" fill="none" stroke="rgba(74,222,128,.75)" stroke-width="8"/>
+          <path id="agArc" d="" fill="none" stroke="#4ade80" stroke-width="4" stroke-linecap="round"/>
+          <g id="agNeedle" transform="rotate(0 50 50)">
+            <line x1="50" y1="50" x2="50" y2="78" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+            <polygon points="50,91 43.5,79 56.5,79" fill="#ffffff"/>
+          </g>
+          <circle cx="50" cy="50" r="4.6" fill="#ffffff"/>
+        </svg>
+        <div class="ag-val"><b id="agDeg">0°</b><span id="agLbl">수직!</span></div>
+      </div>
+
       <!-- 결과 패널 (v2.2 · 하단 컴팩트 카드) -->
       <div id="scorePanel" class="hidden">
         <div class="res-top">
@@ -464,6 +560,7 @@
           </div>
           <div id="resBadge" class="res-badge">😄</div>
         </div>
+        <div id="resCoachRow" class="res-coach-row"><span class="rc-ic">💡</span><span id="resCoach" class="rc-txt"></span><span id="resSpring" class="rc-spring hidden"></span></div>
         <div class="res-bottom">
           <div class="res-stats">
             <div>입수각 오차: <b id="res-angle">0°</b> <span class="res-crit">· 머리부터 수직=0°</span></div>
@@ -577,6 +674,8 @@
           <strong>💡 플레이 팁</strong>
           꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!<br>
           🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)<br>
+          🏄 <b>제자리 점프</b>: DIVE! 후 보드가 튕기는 골드 존을 탭! 2회 PERFECT면 도약 높이 +35%<br>
+          🌙 <b>낮/노을/야경</b>: 우상단 시간대 칩으로 밤 도시·랜드마크 야간 조명을 켜 보세요<br>
           🚀 <b>히든 우주 모드</b>: 슬라이더를 850m 끝까지 올린 채 3초만 꾹 버티면 열려요!
         </div>
       </div>

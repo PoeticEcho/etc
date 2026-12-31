@@ -8,6 +8,95 @@ import { texFromCanvas, grainCanvas, heightToNormal, makeFacadeSet, labelTex, ro
 import { GFX, POST } from './gfx.js';
 import { loftGeo, loftSample, patchGeo } from './loft.js';
 
+// ============================================================================
+// v4.4 시간대(낮 · 노을 · 야경) — world.js
+//  TOD_KEYS 순서대로 원탭 순환. 팔레트는 지면(k=0)~고도(k=1) 색, 조명·발광·물색·등급을 함께 바꾼다.
+//  우주 모드에서는 대기권(wAtmo) 구간에만 적용되고, 성층권 위는 기존 우주 배경이 우선한다.
+// ============================================================================
+export const TOD_KEYS = ['day', 'sunset', 'night'];
+export const TOD_INFO = {
+  day: { key: 'day', label: '낮', icon: '☀️', env: 0 },
+  sunset: { key: 'sunset', label: '노을', icon: '🌅', env: 10 },
+  night: { key: 'night', label: '야경', icon: '🌙', env: 20 }
+};
+
+// 시간대별 원색(hex)·방향·수치 — THREE.Color 는 첫 사용 시점에 지연 생성한다(부트 전 모듈 평가 안전)
+const TOD_RAW = {
+  day: {
+    topLo: 0x1756bd, topHi: 0x04081c, midLo: 0x3b84dd, midHi: 0x0c2564, botLo: 0xa9d1f1, botHi: 0x5f9cec,
+    gndLo: 0x1f3f66, gndHi: 0x152f58, fogLo: 0xaed3f6, fogHi: 0x84aee6,
+    sunDir: [-0.36, 0.82, 0.45], skySun: [-0.36, 0.82, 0.45], sunCol: 0xfff2c8,
+    hemiCol: 0xcfe8ff, hemiGnd: 0x223f62, hemiI: 0.92, dirCol: 0xfff1d6, dirI: 3.0, rimCol: 0x8fd4ff, rimI: 1.4,
+    starLo: 0, starHi: 1, cloudCol: 0xffffff, cloudHi: 0xffffff,
+    sunSpriteCol: 0xfff0c0, sunSpriteI: 0.85, sunSpriteS: 300,
+    exposure: 0.92, gradeTop: 0xfff0d0, gradeBot: 0x6fb0ff,
+    waterDeep: 0x06386a, waterShallow: 0x2aa4ea, waterPool: 0x1f9ad0, poolLight: 0, fogMul: 1.0
+  },
+  sunset: {
+    topLo: 0x1b1d5c, topHi: 0x0a0d2e, midLo: 0xc2556c, midHi: 0x3a2060, botLo: 0xffb262, botHi: 0xd8604e,
+    gndLo: 0x4a2c46, gndHi: 0x2a1a36, fogLo: 0xffa070, fogHi: 0xc8606c,
+    sunDir: [-0.46, 0.30, -0.84], skySun: [-0.46, 0.16, -0.87], sunCol: 0xffb056,
+    hemiCol: 0xffc49a, hemiGnd: 0x40283e, hemiI: 0.72, dirCol: 0xffb074, dirI: 2.7, rimCol: 0xff9a78, rimI: 1.7,
+    starLo: 0.10, starHi: 1, cloudCol: 0xffc0a0, cloudHi: 0xd8707a,
+    sunSpriteCol: 0xffb060, sunSpriteI: 0.95, sunSpriteS: 360,
+    exposure: 0.95, gradeTop: 0xffc890, gradeBot: 0x7a4a9a,
+    waterDeep: 0x241646, waterShallow: 0x9a4a5e, waterPool: 0x3f7aa8, poolLight: 0.15, fogMul: 1.12
+  },
+  night: {
+    topLo: 0x04081e, topHi: 0x01030b, midLo: 0x0a1840, midHi: 0x030818, botLo: 0x1f3168, botHi: 0x0b1838,
+    gndLo: 0x070d1c, gndHi: 0x04070f, fogLo: 0x121c3a, fogHi: 0x091126,
+    sunDir: [0.34, 0.62, -0.70], skySun: [0.34, 0.62, -0.70], sunCol: 0x9fb8ff,
+    hemiCol: 0x3a5890, hemiGnd: 0x080c18, hemiI: 0.36, dirCol: 0xa8c0ff, dirI: 0.85, rimCol: 0x7ea8ff, rimI: 0.95,
+    starLo: 0.55, starHi: 1, cloudCol: 0x2a3558, cloudHi: 0x1c2640,
+    sunSpriteCol: 0xdce8ff, sunSpriteI: 0.72, sunSpriteS: 170,
+    exposure: 0.98, gradeTop: 0x2c3e86, gradeBot: 0x0a1230,
+    waterDeep: 0x02102c, waterShallow: 0x0d3a6c, waterPool: 0x1470a8, poolLight: 0.8, fogMul: 1.0
+  }
+};
+
+// 발광(emissive) 세기 — 낮은 기존값 유지, 노을은 은은한 워밍업, 야경은 창문·랜드마크 조명을 강하게
+//  eiffel/eiffelStone/patina/patinaDark 는 야경 황금 투광(에펠)·여신상 조명용 emissive 세기
+const TOD_EMIS = {
+  day: { glass: 1.25, city: 0.30, cityGlass: 0.36, cityConc: 0.34, cityRes: 0.32, lotte: 0.42, lotteCrown: 0.35, burj: 0.45, gold: 1.4, flame: 1.5, flameMid: 1.75, eiffel: 0.0, eiffelStone: 0.0, patina: 0.0, patinaDark: 0.0, poolGlow: 0.0 },
+  sunset: { glass: 1.5, city: 0.75, cityGlass: 0.85, cityConc: 0.7, cityRes: 0.65, lotte: 0.9, lotteCrown: 0.7, burj: 0.95, gold: 1.8, flame: 2.2, flameMid: 2.4, eiffel: 0.1, eiffelStone: 0.05, patina: 0.05, patinaDark: 0.04, poolGlow: 0.06 },
+  night: { glass: 2.0, city: 2.6, cityGlass: 2.4, cityConc: 2.1, cityRes: 2.2, lotte: 2.6, lotteCrown: 2.0, burj: 2.4, gold: 2.6, flame: 4.2, flameMid: 4.0, eiffel: 0.9, eiffelStone: 0.42, patina: 0.3, patinaDark: 0.3, poolGlow: 0.7 }
+};
+
+const TOD_PAL_CACHE = {};
+function todPal(key) {
+  const k = TOD_INFO[key] ? key : 'day';
+  if (TOD_PAL_CACHE[k]) return TOD_PAL_CACHE[k];
+  const r = TOD_RAW[k];
+  const col = (h) => new THREE.Color(h);
+  const dir = (a) => new THREE.Vector3(a[0], a[1], a[2]).normalize();
+  const p = { key: k, label: TOD_INFO[k].label, icon: TOD_INFO[k].icon, env: TOD_INFO[k].env };
+  for (const n of ['topLo', 'topHi', 'midLo', 'midHi', 'botLo', 'botHi', 'gndLo', 'gndHi', 'fogLo', 'fogHi', 'sunCol', 'hemiCol', 'hemiGnd', 'dirCol', 'rimCol', 'cloudCol', 'cloudHi', 'sunSpriteCol', 'gradeTop', 'gradeBot', 'waterDeep', 'waterShallow', 'waterPool']) p[n] = col(r[n]);
+  p.sunDir = dir(r.sunDir); p.skySun = dir(r.skySun);
+  for (const n of ['hemiI', 'dirI', 'rimI', 'starLo', 'starHi', 'sunSpriteI', 'sunSpriteS', 'exposure', 'poolLight', 'fogMul']) p[n] = r[n];
+  p.emis = TOD_EMIS[k];
+  TOD_PAL_CACHE[k] = p;
+  return p;
+}
+export function todKey() { return S.todKey || 'day'; }
+export function todColor(name) { return todPal(todKey())[name]; }
+
+// 시간대 전환 — 팔레트는 updateAtmosphere3 가 매 프레임 적용, 여기서는 상태·환경맵·보드/등 기본값을 즉시 맞춘다
+export function setTimeOfDay(key) {
+  if (!TOD_INFO[key]) key = 'day';
+  S.todKey = key;
+  const pal = todPal(key);
+  S.todEnvBase = pal.env;
+  if (!W3D.ok) return key;
+  try {
+    const H = W3D.worldH;
+    if (W3D.style && W3D.style !== 'space') setEnvZone(pal.env + (H > 450 ? 0 : (H > 120 ? 1 : 2)));
+    else setEnvZone(pal.env);
+  } catch (e) {}
+  // 일시정지(테스트·정찰) 상태에서도 즉시 화면에 반영되도록 대기를 한 번 돌린다
+  try { if (RT.skyUni) updateAtmosphere3(0.0001); } catch (e) {}
+  return key;
+}
+
 // ------------------------------------------------------------------ 재질(표준 PBR + 림/노이즈/거칠기/AO 셰이더 패치)
 export function patchStd(mat, cfg) {
   cfg = cfg || {};
@@ -280,7 +369,7 @@ export function buildSky() {
   const scene = RT.scene;
   const uni = {
     uTop: { value: new THREE.Color(0x1756bd) }, uMid: { value: new THREE.Color(0x3b84dd) }, uBot: { value: new THREE.Color(0xa9d1f1) }, uGnd: { value: new THREE.Color(0x2c4f78) },
-    uSunDir: { value: RT.SUN_DIR }, uSunCol: { value: new THREE.Color(0xfff2c8) }, uStarK: { value: 0 }, uTime: { value: 0 },
+    uSunDir: { value: new THREE.Vector3().copy(RT.SUN_DIR) }, uSunCol: { value: new THREE.Color(0xfff2c8) }, uCloudCol: { value: new THREE.Color(0.96, 0.98, 1.0) }, uStarK: { value: 0 }, uTime: { value: 0 },
     uSpaceK: { value: 0 }, uReentryK: { value: 0 }
   };
   RT.skyUni = uni;
@@ -288,7 +377,7 @@ export function buildSky() {
   const mat = new THREE.ShaderMaterial({
     uniforms: uni, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `varying vec3 vDir; uniform vec3 uTop, uMid, uBot, uGnd, uSunDir, uSunCol; uniform float uStarK, uTime, uSpaceK, uReentryK;
+    fragmentShader: `varying vec3 vDir; uniform vec3 uTop, uMid, uBot, uGnd, uSunDir, uSunCol, uCloudCol; uniform float uStarK, uTime, uSpaceK, uReentryK;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
         float a = h21(i), b = h21(i+vec2(1.0,0.0)), c = h21(i+vec2(0.0,1.0)), d = h21(i+vec2(1.0,1.0));
@@ -328,7 +417,7 @@ export function buildSky() {
         if (h > 0.03) {
           vec2 cp = d.xz / (h + 0.22) * 1.6 + vec2(uTime * 0.002, 0.0);
           float cl = smoothstep(0.58, 0.92, cfbm(cp * 1.4)) * smoothstep(0.03, 0.22, h) * 0.20 * (1.0 - uSpaceK);
-          col = mix(col, vec3(0.96, 0.98, 1.0), cl);
+          col = mix(col, uCloudCol, cl);
         }
         // v4.0 재진입 지평선 주황 림
         if (uReentryK > 0.01) {
@@ -437,6 +526,9 @@ export function buildClouds() {
   S.sunSprite.scale.set(300, 300, 1);
   S.sunSprite.renderOrder = -5;
   scene.add(S.sunSprite);
+  // v4.4 시간대별 구름 색 정용 — 모든 구름 스프라이트 재질 수집
+  S.cloudMats = [];
+  g.traverse((o) => { if (o.isSprite && o.material) { o.material.userData._cloudBase = true; S.cloudMats.push(o.material); } });
 }
 
 // ------------------------------------------------------------------ 건물 파사드 병합 유틸
@@ -693,7 +785,7 @@ export function buildWater() {
   const scene = RT.scene;
   const uni = {
     uTime: { value: 0 }, uCamPos: { value: new THREE.Vector3() }, uCamUnder: { value: 0 },
-    uSunDir: { value: RT.SUN_DIR }, uSunCol: { value: new THREE.Color(0xfff1cf) },
+    uSunDir: { value: new THREE.Vector3().copy(RT.SUN_DIR) }, uSunCol: { value: new THREE.Color(0xfff1cf) }, uPoolLight: { value: 0 },
     uSkyTop: { value: new THREE.Color(0x1756bd) }, uSkyMid: { value: new THREE.Color(0x3b84dd) }, uSkyBot: { value: new THREE.Color(0xa9d1f1) },
     uDeep: { value: new THREE.Color(0x06386a) }, uShallow: { value: new THREE.Color(0x2aa4ea) }, uPoolCol: { value: new THREE.Color(0x1f9ad0) },
     uFogCol: { value: new THREE.Color(0xbfe0ff) }, uFogNear: { value: 100 }, uFogFar: { value: 1600 },
@@ -730,7 +822,7 @@ export function buildWater() {
     `;
   const fs = `
       varying vec3 vW;
-      uniform float uTime, uReflK, uCaustics, uSplashT, uCamUnder, uFogNear, uFogFar;
+      uniform float uTime, uReflK, uCaustics, uSplashT, uCamUnder, uFogNear, uFogFar, uPoolLight;
       uniform vec3 uCamPos, uSunDir, uSunCol, uDeep, uShallow, uSkyTop, uSkyMid, uSkyBot, uFogCol, uSplashPos, uPoolCol, uPool;
       uniform sampler2D tRefl; uniform mat4 uReflMatrix;
       ${CAUSTIC}
@@ -793,6 +885,8 @@ export function buildWater() {
             float lane = 1.0 - smoothstep(0.0, 0.55, abs(sin((p.y) * 0.5236)));
             poolBody = mix(poolBody, poolBody * 0.55, lane * 0.5);
             poolBody += uSunCol * ca * 0.55 * uCaustics;
+            // v4.4 야경: 수중 수영장 조명 — 청록 발광 물빛 + 일렁이는 조명 반사
+            poolBody += vec3(0.16, 0.72, 1.0) * uPoolLight * (0.38 + 0.42 * ca) * (0.65 + 0.35 * ndv);
             body = mix(body, poolBody, poolIn);
           }
           col = mix(body, sky, clamp(fres, 0.0, 0.85));
@@ -837,34 +931,60 @@ export function buildWater() {
 
 // ------------------------------------------------------------------ 환경맵 (HDRI PMREM)
 export function makeEnvCanvas(zone) {
+  // v4.4: zone 0~2 = 낮 · 10~12 = 노을 · 20~22 = 야경 (끝자리 숫자 0=고도, 1=중, 2=지면)
+  const kind = zone >= 20 ? 2 : (zone >= 10 ? 1 : 0);
+  const z = zone % 10;
   const W = 512, H = 256;
+  const PAL = [
+    [['#04081c', '#0c2564', '#6ea8f0', '#cfe4ff'], ['#0b2a6b', '#2f7ad6', '#9fd8ff', '#e8f6ff'], ['#1a62c4', '#5fb0f2', '#c6eaff', '#f4fbff']],
+    [['#140f36', '#4a2258', '#e0704a', '#ffc27a'], ['#2a1a52', '#7a3460', '#ff8a4c', '#ffd08a'], ['#3a225c', '#9a4658', '#ff9a52', '#ffe0a0']],
+    [['#01030a', '#050b1e', '#16244e', '#3a4e80'], ['#02050e', '#071030', '#1a2858', '#405888'], ['#030612', '#0a1536', '#1e2f66', '#4a64a0']]
+  ];
+  const GND = [
+    ['#3a5a8c', '#27436e', '#16294a'],
+    ['#6a3444', '#44223a', '#221428'],
+    ['#0c1428', '#080e1e', '#04070f']
+  ];
   return makeCanvas(W, H, (c) => {
-    const pal = zone === 0 ? ['#04081c', '#0c2564', '#6ea8f0', '#cfe4ff'] : (zone === 1 ? ['#0b2a6b', '#2f7ad6', '#9fd8ff', '#e8f6ff'] : ['#1a62c4', '#5fb0f2', '#c6eaff', '#f4fbff']);
+    const pal = PAL[kind][z], gnd = GND[kind];
     const gr = c.createLinearGradient(0, 0, 0, H);
     gr.addColorStop(0.0, pal[0]);
     gr.addColorStop(0.32, pal[1]);
     gr.addColorStop(0.48, pal[2]);
     gr.addColorStop(0.505, pal[3]);
-    gr.addColorStop(0.52, zone === 0 ? '#3a5a8c' : '#557a9e');
-    gr.addColorStop(0.72, zone === 0 ? '#27436e' : '#3b5f86');
-    gr.addColorStop(1.0, '#16294a');
+    gr.addColorStop(0.52, gnd[0]);
+    gr.addColorStop(0.72, gnd[1]);
+    gr.addColorStop(1.0, gnd[2]);
     c.fillStyle = gr; c.fillRect(0, 0, W, H);
     const hz = c.createLinearGradient(0, H * 0.42, 0, H * 0.56);
-    hz.addColorStop(0, 'rgba(255,255,255,0)'); hz.addColorStop(0.5, 'rgba(255,255,255,0.4)'); hz.addColorStop(1, 'rgba(255,255,255,0)');
+    const hzCol = kind === 2 ? 'rgba(120,150,220,' : (kind === 1 ? 'rgba(255,200,150,' : 'rgba(255,255,255,');
+    hz.addColorStop(0, hzCol + '0)'); hz.addColorStop(0.5, hzCol + (kind === 2 ? '0.18)' : '0.4)')); hz.addColorStop(1, hzCol + '0)');
     c.fillStyle = hz; c.fillRect(0, H * 0.42, W, H * 0.14);
     const r = rng(7700 + zone * 37);
     for (let i = 0; i < 30; i++) {
       const x = r() * W, y = H * (0.24 + r() * 0.22), rx = W * (0.035 + r() * 0.075), ry = H * (0.012 + r() * 0.026);
       const cg = c.createRadialGradient(x, y, 0, x, y, rx);
-      cg.addColorStop(0, 'rgba(255,255,255,' + (0.12 + r() * 0.18).toFixed(2) + ')'); cg.addColorStop(1, 'rgba(255,255,255,0)');
+      const cc = kind === 2 ? '140,160,220,' : (kind === 1 ? '255,190,150,' : '255,255,255,');
+      cg.addColorStop(0, 'rgba(' + cc + (kind === 2 ? 0.08 + r() * 0.08 : 0.12 + r() * 0.18).toFixed(2) + ')'); cg.addColorStop(1, 'rgba(' + cc + '0)');
       c.save(); c.translate(x, y); c.scale(1, ry / rx); c.translate(-x, -y); c.fillStyle = cg; c.beginPath(); c.arc(x, y, rx, 0, TAU); c.fill(); c.restore();
     }
-    const sx = W * 0.68, sy = H * 0.24, R = W * 0.15;
-    const sg = c.createRadialGradient(sx, sy, 0, sx, sy, R);
-    sg.addColorStop(0, '#fff6dd'); sg.addColorStop(0.12, '#fff0c0'); sg.addColorStop(0.4, 'rgba(255,246,220,0.5)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = sg; c.beginPath(); c.arc(sx, sy, R, 0, TAU); c.fill();
-    if (zone === 0) {
-      for (let i = 0; i < 140; i++) { c.fillStyle = 'rgba(255,255,255,' + (0.3 + r() * 0.7).toFixed(2) + ')'; c.fillRect(r() * W, r() * H * 0.42, 1.2, 1.2); }
+    if (kind === 2) {
+      // 야경: 별 + 달
+      for (let i = 0; i < 220; i++) { const a = 0.25 + r() * 0.75; c.fillStyle = 'rgba(220,232,255,' + a.toFixed(2) + ')'; const sz = r() < 0.2 ? 1.8 : 1.1; c.fillRect(r() * W, r() * H * 0.46, sz, sz); }
+      const mx = W * 0.34, my = H * 0.20, MR = W * 0.035;
+      const mg = c.createRadialGradient(mx, my, 0, mx, my, MR * 3.2);
+      mg.addColorStop(0, 'rgba(235,242,255,0.95)'); mg.addColorStop(0.3, 'rgba(200,220,255,0.35)'); mg.addColorStop(1, 'rgba(200,220,255,0)');
+      c.fillStyle = mg; c.beginPath(); c.arc(mx, my, MR * 3.2, 0, TAU); c.fill();
+      c.fillStyle = '#eef3ff'; c.beginPath(); c.arc(mx, my, MR, 0, TAU); c.fill();
+    } else {
+      const sx = kind === 1 ? W * 0.52 : W * 0.68, sy = kind === 1 ? H * 0.46 : H * 0.24, R = kind === 1 ? W * 0.22 : W * 0.15;
+      const sg = c.createRadialGradient(sx, sy, 0, sx, sy, R);
+      if (kind === 1) { sg.addColorStop(0, '#fff0c8'); sg.addColorStop(0.1, '#ffc070'); sg.addColorStop(0.4, 'rgba(255,150,90,0.5)'); sg.addColorStop(1, 'rgba(255,120,80,0)'); }
+      else { sg.addColorStop(0, '#fff6dd'); sg.addColorStop(0.12, '#fff0c0'); sg.addColorStop(0.4, 'rgba(255,246,220,0.5)'); sg.addColorStop(1, 'rgba(255,255,255,0)'); }
+      c.fillStyle = sg; c.beginPath(); c.arc(sx, sy, R, 0, TAU); c.fill();
+      if (kind === 0 && z === 0) {
+        for (let i = 0; i < 140; i++) { c.fillStyle = 'rgba(255,255,255,' + (0.3 + r() * 0.7).toFixed(2) + ')'; c.fillRect(r() * W, r() * H * 0.42, 1.2, 1.2); }
+      }
     }
   });
 }
@@ -930,9 +1050,14 @@ export function addAOBlob(parent, x, y, z, sx, sz, opacity) {
 export function buildTopDeck(g, H) {
   const M = S.mat;
   g.add(box(4.5, 0.34, 4.0, M.concrete, -1.85, H - 0.17, 0));
-  const board = box(4.0, 0.11, 1.05, M.board, 2.2, H - 0.055, 0);
-  g.add(board);
   g.add(box(0.5, 0.34, 1.2, M.steel, 0.4, H - 0.24, 0));
+  // v4.4: 스프링보드 끝이 휘었다 튕기도록 왼쪽 지지대(0.4)를 축으로 하는 피벗 그룹으로 감싼다 (월드 위치는 기존과 동일)
+  const boardPivot = new THREE.Group();
+  boardPivot.position.set(0.4, H, 0);
+  const board = box(4.0, 0.11, 1.05, M.board, 1.8, -0.055, 0);
+  boardPivot.add(board);
+  g.add(boardPivot);
+  S.boardPivot = boardPivot; S.boardH = H;
   const railMat = M.steel;
   for (const z of [-1.9, 1.9]) {
     for (const x of [-3.9, -2.6, -1.3]) g.add(box(0.06, 1.05, 0.06, railMat, x, H + 0.52, z));
@@ -1831,7 +1956,7 @@ export function buildWorld(H, force) {
   if (style === 'platform') buildPlatformTower(RT.towerGroup, H);
   else buildPlayerTower(RT.towerGroup, H);
   buildTopDeck(RT.towerGroup, H);
-  setEnvZone(H > 450 ? 0 : (H > 120 ? 1 : 2));
+  setEnvZone((S.todEnvBase || 0) + (H > 450 ? 0 : (H > 120 ? 1 : 2)));
   if (RT.dirLight) {
     const sc = RT.dirLight.shadow.camera;
     const ext = 16;
@@ -1894,6 +2019,30 @@ function spTmp() {
   if (!SP_TMP.top) { for (const k in SP_TMP) SP_TMP[k] = new THREE.Color(); }
   return SP_TMP;
 }
+// v4.4 시간대별 발광(emissive) 적용 — 도시 64동 창문·롯데월드타워·부르즈 할리파·에펠탑 황금 투광·여신상·수영장 수중 조명
+function applyTodEmissive(E) {
+  const M = S.mat; if (!M || !E) return;
+  if (M.glass) M.glass.emissiveIntensity = E.glass;
+  if (M.city) M.city.emissiveIntensity = E.city;
+  if (M.cityGlass) M.cityGlass.emissiveIntensity = E.cityGlass;
+  if (M.cityConc) M.cityConc.emissiveIntensity = E.cityConc;
+  if (M.cityRes) M.cityRes.emissiveIntensity = E.cityRes;
+  if (M.lotteGlass) M.lotteGlass.emissiveIntensity = E.lotte;
+  if (M.lotteCrownGlass) M.lotteCrownGlass.emissiveIntensity = E.lotteCrown;
+  if (M.burjGlass) M.burjGlass.emissiveIntensity = E.burj;
+  if (M.gold) M.gold.emissiveIntensity = E.gold;
+  if (M.flame) M.flame.emissiveIntensity = E.flame;
+  if (M.flameMid) M.flameMid.emissiveIntensity = E.flameMid;
+  if (M.eiffel) { M.eiffel.emissive.setHex(0xffb347); M.eiffel.emissiveIntensity = E.eiffel; }
+  if (M.eiffelStone) { M.eiffelStone.emissive.setHex(0xff9e3d); M.eiffelStone.emissiveIntensity = E.eiffelStone; }
+  if (M.patina) { M.patina.emissive.setHex(0x2c8a6e); M.patina.emissiveIntensity = E.patina; }
+  if (M.patinaDark) { M.patinaDark.emissive.setHex(0x2c8a6e); M.patinaDark.emissiveIntensity = E.patinaDark; }
+  // 수영장 수중 조명 — 야경일 때만 풀바닥·타일이 은은하게 청록빛을 낸다
+  const poolGlow = E.poolGlow || 0;
+  if (M.poolFloor) { M.poolFloor.emissive.setHex(0x0f78b0); M.poolFloor.emissiveIntensity = poolGlow; }
+  if (M.tile) { M.tile.emissive.setHex(0x0f78b0); M.tile.emissiveIntensity = poolGlow * 0.55; }
+}
+
 const SPACE_PAL = {
   strato: { top: [0.012, 0.024, 0.105], mid: [0.045, 0.075, 0.30], bot: [0.24, 0.16, 0.55], gnd: [0.035, 0.045, 0.16], fog: [0.05, 0.07, 0.22] },
   reentry: { top: [0.022, 0.012, 0.055], mid: [0.16, 0.055, 0.17], bot: [1.0, 0.44, 0.15], gnd: [0.25, 0.06, 0.03], fog: [0.16, 0.07, 0.09] },
@@ -1911,14 +2060,15 @@ export function updateAtmosphere3(rawDt) {
   const k = clamp((altM - 15) / 800, 0, 1);
   const sp = S.space;
   const spaceOn = !!(S.gameRef && S.gameRef.spaceMode && sp && sp.ready);
+  const pal = todPal(todKey());   // v4.4 시간대 팔레트(낮·노을·야경)
 
   if (spaceOn) {
     const T = spTmp();
     const wA = sp.wAtmo, wS = sp.wStrato, wR = sp.wReentry, wSp = sp.wSpace;
-    const aTop = T.c0.copy(C.topLo).lerp(C.topHi, k);
-    const aMid = T.c1.copy(C.midLo).lerp(C.midHi, k);
-    const aBot = T.c2.copy(C.botLo).lerp(C.botHi, k);
-    const aGnd = T.c3.copy(C.gndLo).lerp(C.gndHi, k);
+    const aTop = T.c0.copy(pal.topLo).lerp(pal.topHi, k);
+    const aMid = T.c1.copy(pal.midLo).lerp(pal.midHi, k);
+    const aBot = T.c2.copy(pal.botLo).lerp(pal.botHi, k);
+    const aGnd = T.c3.copy(pal.gndLo).lerp(pal.gndHi, k);
     // 우주 모드 팔레트 블렌드 (atmo → 성층권 → 재진입 → 우주)
     const bTop = T.top.setRGB(
       aTop.r * wA + SPACE_PAL.strato.top[0] * wS + SPACE_PAL.reentry.top[0] * wR + SPACE_PAL.space.top[0] * wSp,
@@ -1937,24 +2087,40 @@ export function updateAtmosphere3(rawDt) {
       aGnd.g * wA + SPACE_PAL.strato.gnd[1] * wS + SPACE_PAL.reentry.gnd[1] * wR + SPACE_PAL.space.gnd[1] * wSp,
       aGnd.b * wA + SPACE_PAL.strato.gnd[2] * wS + SPACE_PAL.reentry.gnd[2] * wR + SPACE_PAL.space.gnd[2] * wSp);
     skyUni.uTop.value.copy(bTop); skyUni.uMid.value.copy(bMid); skyUni.uBot.value.copy(bBot); skyUni.uGnd.value.copy(bGnd);
-    const starOld = smoothstep(0.55, 0.95, k);
+    const starOld = lerp(pal.starLo, pal.starHi, smoothstep(0.55, 0.95, k));
     skyUni.uStarK.value = starOld * wA;
     skyUni.uSpaceK.value = clamp(wSp + 0.35 * wR + 0.06 * wS, 0, 1);
     skyUni.uReentryK.value = wR;
     if (!under) {
-      RT.hemiLight.intensity = 0.30 * wSp + 0.50 * wR + 0.72 * wS + 0.92 * wA;
-      RT.hemiLight.color.setRGB(0.72 + 0.09 * wA + 0.03 * wR, 0.82 + 0.09 * wA, 1.0 - 0.20 * wR);
+      RT.hemiLight.intensity = 0.30 * wSp + 0.50 * wR + 0.72 * wS + pal.hemiI * wA;
+      RT.hemiLight.color.setRGB(pal.hemiCol.r * wA + 0.75 * wSp + 0.75 * wR + 0.72 * wS, pal.hemiCol.g * wA + 0.85 * wSp + 0.91 * wR + 0.90 * wS, pal.hemiCol.b * wA + 1.0 * wSp + 0.80 * wR + 1.0 * wS);
+      RT.hemiLight.groundColor.copy(pal.hemiGnd);
     }
   } else {
-    skyUni.uTop.value.copy(C.topLo).lerp(C.topHi, k);
-    skyUni.uMid.value.copy(C.midLo).lerp(C.midHi, k);
-    skyUni.uBot.value.copy(C.botLo).lerp(C.botHi, k);
-    skyUni.uGnd.value.copy(C.gndLo).lerp(C.gndHi, k);
-    skyUni.uStarK.value = smoothstep(0.55, 0.95, k);
+    skyUni.uTop.value.copy(pal.topLo).lerp(pal.topHi, k);
+    skyUni.uMid.value.copy(pal.midLo).lerp(pal.midHi, k);
+    skyUni.uBot.value.copy(pal.botLo).lerp(pal.botHi, k);
+    skyUni.uGnd.value.copy(pal.gndLo).lerp(pal.gndHi, k);
+    skyUni.uStarK.value = lerp(pal.starLo, pal.starHi, smoothstep(0.55, 0.95, k));
     skyUni.uSpaceK.value = 0;
     skyUni.uReentryK.value = 0;
-    if (!under && RT.hemiLight) { RT.hemiLight.intensity = 0.92; RT.hemiLight.color.setRGB(0.81, 0.91, 1.0); }
+    if (!under && RT.hemiLight) { RT.hemiLight.intensity = pal.hemiI; RT.hemiLight.color.copy(pal.hemiCol); RT.hemiLight.groundColor.copy(pal.hemiGnd); }
   }
+  // v4.4 시간대 공통: 태양/달 원반 방향·색, 권운 색, 구름 스프라이트 색, 조명 색·세기, 노출, 발광(emissive)
+  RT.SUN_DIR.copy(pal.sunDir);
+  skyUni.uSunDir.value.copy(pal.skySun); skyUni.uSunCol.value.copy(pal.sunCol);
+  if (skyUni.uCloudCol) skyUni.uCloudCol.value.copy(pal.cloudCol);
+  if (S.cloudMats) { for (let i = 0; i < S.cloudMats.length; i++) S.cloudMats[i].color.copy(pal.cloudCol); }
+  if (S.sunSprite) { S.sunSprite.material.color.copy(pal.sunSpriteCol); S.sunSprite.material.opacity = pal.sunSpriteI; S.sunSprite.scale.set(pal.sunSpriteS, pal.sunSpriteS, 1); }
+  if (!under && RT.dirLight) {
+    const sh = !!(GFX.on && GFX.on.shadows);
+    S.dirI = pal.dirI;
+    RT.dirLight.color.copy(pal.dirCol); RT.dirLightNS.color.copy(pal.dirCol);
+    RT.dirLight.intensity = sh ? pal.dirI : 0; RT.dirLightNS.intensity = sh ? 0 : pal.dirI;
+  }
+  if (RT.rimLight) { RT.rimLight.color.copy(pal.rimCol); RT.rimLight.intensity = (GFX.on && GFX.on.rim) ? pal.rimI : 0; }
+  if (RT.renderer && Math.abs((RT.renderer.toneMappingExposure || 1) - pal.exposure) > 0.001) RT.renderer.toneMappingExposure = pal.exposure;
+  applyTodEmissive(pal.emis);
   skyUni.uTime.value = t;
   skyMesh.position.copy(camera.position);
   skyMesh.visible = !under;
@@ -1979,7 +2145,7 @@ export function updateAtmosphere3(rawDt) {
   }
   const sunVis = !under && (!spaceOn || sp.wAtmo > 0.35);
   S.sunSprite.visible = sunVis;
-  S.sunSprite.position.copy(camera.position).addScaledVector(RT.SUN_DIR, 1500);
+  S.sunSprite.position.copy(camera.position).addScaledVector(pal.skySun, 1500);
   for (let i = 0; i < S.cloudGroup.children.length; i++) {
     const c = S.cloudGroup.children[i];
     c.position.x += (1.6 + (i % 3) * 1.2) * rawDt;
@@ -1994,6 +2160,13 @@ export function updateAtmosphere3(rawDt) {
   W.uSkyTop.value.copy(skyUni.uTop.value);
   W.uSkyMid.value.copy(skyUni.uMid.value);
   W.uSkyBot.value.copy(skyUni.uBot.value);
+  // v4.4 시간대 물색·수중 조명
+  if (W.uDeep) W.uDeep.value.copy(pal.waterDeep);
+  if (W.uShallow) W.uShallow.value.copy(pal.waterShallow);
+  if (W.uPoolCol) W.uPoolCol.value.copy(pal.waterPool);
+  if (W.uPoolLight) W.uPoolLight.value = pal.poolLight;
+  if (W.uSunDir) W.uSunDir.value.copy(pal.skySun);
+  if (W.uSunCol) W.uSunCol.value.copy(pal.sunCol);
 
   const F = S.fog;
   if (under) {
@@ -2008,7 +2181,7 @@ export function updateAtmosphere3(rawDt) {
   } else if (spaceOn) {
     const T = spTmp();
     const wA = sp.wAtmo, wS = sp.wStrato, wR = sp.wReentry, wSp = sp.wSpace;
-    const aFog = T.fog.copy(C.fogLo).lerp(C.fogHi, k);
+    const aFog = T.fog.copy(pal.fogLo).lerp(pal.fogHi, k);
     F.color.setRGB(
       aFog.r * wA + SPACE_PAL.strato.fog[0] * wS + SPACE_PAL.reentry.fog[0] * wR + SPACE_PAL.space.fog[0] * wSp,
       aFog.g * wA + SPACE_PAL.strato.fog[1] * wS + SPACE_PAL.reentry.fog[1] * wR + SPACE_PAL.space.fog[1] * wSp,
@@ -2020,8 +2193,8 @@ export function updateAtmosphere3(rawDt) {
     W.uFogNear.value = 120 + altM * 0.4;
     W.uFogFar.value = volOn ? (1.5 / Math.max(F.density, 1e-5)) : 6000;
   } else {
-    F.color.copy(C.fogLo).lerp(C.fogHi, k);
-    F.density = volOn ? lerp(0.00058, 0.00030, k) : 0.000015;
+    F.color.copy(pal.fogLo).lerp(pal.fogHi, k);
+    F.density = (volOn ? lerp(0.00058, 0.00030, k) : 0.000015) * pal.fogMul;
     scene.background.set(0x0a1a3a);
     W.uFogCol.value.copy(F.color);
     W.uFogNear.value = 120 + altM * 0.4;
@@ -2067,7 +2240,7 @@ export function updateAtmosphere3(rawDt) {
   RT.rimLight.target.position.set(dvx, dvy, 0);
   RT.rimLight.target.updateMatrixWorld();
 
-  const gTop = under ? C.gradeTopU : C.gradeTopA, gBot = under ? C.gradeBotU : C.gradeBotA;
+  const gTop = under ? C.gradeTopU : pal.gradeTop, gBot = under ? C.gradeBotU : pal.gradeBot;
   POST.gradeTop.copy(gTop); POST.gradeBot.copy(gBot);
   POST.gradeOp = under ? 0.2 : lerp(0.07, 0.13, k);
   if (S.beaconHalo) S.beaconHalo.material.opacity = 0.55 + 0.4 * Math.sin(t * 2.4);

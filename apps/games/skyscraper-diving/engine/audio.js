@@ -14,7 +14,9 @@ const S = {
   nodes: 0, whooshes: 0, bubbles: 0, surfaces: 0, results: 0, errors: 0,
   splashes: [], lastSplash: null, underOn: false, windOn: false,
   // v4.0 우주/재진입/소닉붐/링/해금/수증기 카운터
-  sonicBooms: 0, ringChimes: 0, unlocks: 0, steams: 0, unlockTicks: 0, lastTick: null, lastSonic: null, lastRing: null
+  sonicBooms: 0, ringChimes: 0, unlocks: 0, steams: 0, unlockTicks: 0, lastTick: null, lastSonic: null, lastRing: null,
+  // v4.4 제자리 점프(스프링보드 반동) 스프링 사운드 카운터
+  springJumps: 0, lastSpring: null
 };
 
 const WET_OUT = 0.42;       // 야외 리버브 기본 웻 레벨
@@ -287,6 +289,34 @@ export const AudioEngine = {
       this._noiseBurst({ t: tb + 0.125, dur: 0.3, type: 'white', ftype: 'lowpass', f0: 2400, f1: 110, q: 0.6, gain: 0.24, attack: 0.004 });
       S.sonicBooms++;
       S.lastSonic = { at: Date.now(), duck: 0.155, boomT: 0.16 };
+    } catch (e) { S.errors++; }
+    return true;
+  },
+
+  // ---- v4.4 제자리 점프(스프링보드 반동 타이밍) — 보드가 튕기는 "띠용~" 스윕 + 등급별 차임, launch=true 면 "퉁!" 발사 타격
+  springJump(grade, launch) {
+    if (!this._ensure()) return false;
+    this.unlock();
+    const ctx = this.ctx, t = ctx.currentTime + 0.006;
+    try {
+      const g = (grade === 'perfect' || grade === 'good') ? grade : 'miss';
+      const lvl = g === 'perfect' ? 1 : (g === 'good' ? 0.6 : 0.22);
+      // 보드 반동 스프링 "띠용~" — 상승하는 삼각파 스윕
+      this._tone({ t, f0: 150 + 50 * lvl, f1: 360 + 280 * lvl, dur: 0.20 + 0.06 * lvl, gain: 0.035 + 0.05 * lvl, type: 'triangle', lp: 2400 + 800 * lvl, attack: 0.006 });
+      this._tone({ t: t + 0.01, f0: 300 + 100 * lvl, f1: 720 + 520 * lvl, dur: 0.14 + 0.04 * lvl, gain: 0.02 + 0.03 * lvl, type: 'sine', attack: 0.004 });
+      if (launch) {
+        // 발사 "퉁!" — 서브 스러스트 + 반동 슬랩
+        this._subThump({ t, f0: 120 + 30 * lvl, f1: 36, dur: 0.34 + 0.14 * lvl, gain: 0.18 + 0.22 * lvl });
+        this._noiseBurst({ t, dur: 0.16, type: 'pink', ftype: 'bandpass', f0: 420, f1: 1600 + 1400 * lvl, q: 1.1, gain: 0.05 + 0.08 * lvl, attack: 0.004, sweep: 0.9 });
+      }
+      if (g === 'perfect') {
+        this._bell({ t: t + 0.03, f0: 1318.51, dur: 0.6, gain: 0.05 });
+        this._bell({ t: t + 0.10, f0: 1975.53, dur: 0.55, gain: 0.032 });
+        this._noiseBurst({ t: t + 0.02, dur: 0.24, type: 'white', ftype: 'highpass', f0: 6000, f1: 9000, q: 0.7, gain: 0.024, attack: 0.02 });
+      } else if (g === 'good') {
+        this._bell({ t: t + 0.03, f0: 987.77, dur: 0.42, gain: 0.034 });
+      }
+      S.springJumps++; S.lastSpring = { grade: g, launch: !!launch, at: Date.now() };
     } catch (e) { S.errors++; }
     return true;
   },
@@ -749,7 +779,7 @@ export const AudioEngine = {
   },
 
   // ---- 검증/디버그용
-  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, unlockTicks: S.unlockTicks, lastTick: S.lastTick, lastSonic: S.lastSonic, lastRing: S.lastRing }; },
+  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, unlockTicks: S.unlockTicks, lastTick: S.lastTick, lastSonic: S.lastSonic, lastRing: S.lastRing, springJumps: S.springJumps, lastSpring: S.lastSpring }; },
   info() {
     let windGain = 0, windFreq = 0, masterGain = 0, muffleFreq = 0, ctxState = 'none';
     let wetGain = 0, dryGain = 0, revSend = 0, irLen = 0, hasConv = false, convolverBuf = false;

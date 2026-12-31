@@ -339,7 +339,7 @@ export function buildSpaceWorld(H) {
   if (!S.shuttleMats) S.shuttleMats = createShuttleMats();
   const sh = buildShuttle(RT.towerGroup, H, S.shuttleMats);
   S.shuttle = sh;
-  try { setEnvZone(0); } catch (e) {}
+  try { setEnvZone(S.todEnvBase || 0); } catch (e) {}
   CAM.init = false; CAM.freeze = null;
 }
 

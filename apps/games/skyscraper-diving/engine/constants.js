@@ -77,7 +77,23 @@ export const SOUND_STORE_KEY = 'skyscraper-diving-sound-v1';
 export const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
 export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
-export const APP_VERSION = 'v4.3-s3';
+export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
+export const APP_VERSION = 'v4.4';
+
+// ------------------------------------------------------------------ v4.4 제자리 점프(스프링보드 반동 타이밍) 상수
+// DIVE! 후 2회 펌프 → 발사. 한 펌프 구간 1.15초(최대 2.3초 ≥ 요구 1.8~2.5초 이내).
+// 바늘은 0→1→0 왕복(피크 1.0 = 보드가 가장 휘었다가 튕겨 나오는 순간)이며 골드 스윗스팟(center)에서 탭하면 발동.
+//  · PERFECT(±perfect) : 점프 높이 +35%  · GOOD(±good) : +15%  · MISS/타임아웃 : +0% (기존 도약과 동일)
+// 2회 모두 PERFECT → +35%, MISS 없이 PERFECT/GOOD 조합 → +15%, 그 외(MISS 포함) → +0%.
+export const SPRING = {
+  stages: 2,
+  stageDur: 1.15,      // 한 펌프 구간(초, 실시간 기준)
+  center: 0.86,        // 스윗스팟 중심 (0..1)
+  perfect: 0.065,      // PERFECT 판정 폭 (±)
+  good: 0.14,          // GOOD 판정 폭 (±)
+  bonus: { perfect: 0.35, good: 0.15, miss: 0 },
+  label: { perfect: 'PERFECT!', good: 'GOOD!', miss: 'MISS' }
+};
 
 // ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)
 // 시뮬레이션 낙하 높이 1,500m(3D 미터 그대로 사용) = 표시 고도 100,000m(100km)에서 0m까지 압축 매핑.

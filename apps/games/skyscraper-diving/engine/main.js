@@ -1,25 +1,27 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.2 — main.js
+   스카이스크래퍼 다이빙 v4.4 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
    (v4.1: 우주 해금 = 850m 끝에서 3초 홀드 — 3→2→1 카운트다운·원형 게이지·틱 사운드·진동, 손 떼거나 내리면 즉시 취소)
    (v4.2: 모바일 짧은 우주 힌트 칩 · 우주 연출 품질 계수(퍼프/스파크/후광/pixelRatio) · 원경 랜드마크 안개 완화)
+   (v4.4: 제자리 점프(스프링보드 반동 타이밍) UI · 낮/노을/야경 시간대 스위치 · 실시간 입수각 미니 게이지 · 결과 1줄 코칭)
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P, SPACE } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, TOD_STORE_KEY } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
   patchStd, buildMaterials, buildLandmarkMats, buildLights, buildSky, buildClouds, buildCity, buildWater,
   makeEnvCanvas, getEnvTex, setEnvZone, buildLandmarks, updateLandmarks, landmarkInfo, buildWorld,
-  buildEffects, updateAtmosphere3, landmarkMesh, box, clearGroup
+  buildEffects, updateAtmosphere3, landmarkMesh, box, clearGroup,
+  TOD_KEYS, TOD_INFO, setTimeOfDay
 } from './world.js';
 import { buildDiver, poseDiver, updateDiver3, setDiverMood, FACE, getSpineBend } from './diver.js';
 import {
   initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
   updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
 } from './vfx.js';
-import { game, SPLASH, resetGame, startDive, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT } from './physics.js';
+import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT } from './physics.js';
 import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
   gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
@@ -95,7 +97,13 @@ Object.assign(UI, {
   resRecords: document.getElementById('res-records'),
   resBonus: document.getElementById('res-bonus'),
   resRings: document.getElementById('res-rings'),
-  resRingBonus: document.getElementById('res-ringbonus')
+  resRingBonus: document.getElementById('res-ringbonus'),
+  // v4.4 UI
+  btnTod: document.getElementById('btn-tod'),
+  todIc: document.getElementById('tod-ic'),
+  todText: document.getElementById('tod-text'),
+  resCoach: document.getElementById('resCoach'),
+  resSpring: document.getElementById('resSpring')
 });
 S.gameRef = game;
 
@@ -117,6 +125,144 @@ function syncSlowUI() {
   UI.btnSlow.title = on ? '저속모드 켜짐 (슬로우모션) — 누르면 정상 속도' : '정상 속도 — 누르면 저속모드';
 }
 HOOKS.syncSlowUI = syncSlowUI;
+
+// ------------------------------------------------------------------ v4.4 시간대 스위치 (낮 ☀️ · 노을 🌅 · 야경 🌙)
+function todUI() {
+  const cur = S.todKey || 'day';
+  const I = TOD_INFO[cur] || TOD_INFO.day;
+  if (UI.btnTod) {
+    UI.btnTod.dataset.tod = cur;
+    UI.btnTod.setAttribute('aria-label', '시간대 변경 (현재 ' + I.label + ')');
+    UI.btnTod.title = '시간대: ' + I.label + ' — 누르면 ' + TOD_INFO[TOD_KEYS[(TOD_KEYS.indexOf(cur) + 1) % TOD_KEYS.length]].label;
+  }
+  if (UI.todIc) UI.todIc.textContent = I.icon;
+  if (UI.todText) UI.todText.textContent = I.label;
+  return { key: cur, label: I.label, icon: I.icon };
+}
+function setTodKey(key) {
+  const k = setTimeOfDay(key) || 'day';
+  try { localStorage.setItem(TOD_STORE_KEY, k); } catch (e) {}
+  todUI();
+  return k;
+}
+function cycleTod() {
+  const cur = S.todKey || 'day';
+  const next = TOD_KEYS[(TOD_KEYS.indexOf(cur) + 1) % TOD_KEYS.length];
+  try { AudioEngine.unlock(); } catch (e) {}
+  return setTodKey(next);
+}
+
+// ------------------------------------------------------------------ v4.4 제자리 점프 타이밍 UI
+const SJ = { hud: null, needle: null, pump: null, result: null, ring: null, title: null, sub: null, shown: null, titleKey: '' };
+function sjDom() {
+  if (SJ.hud) return SJ;
+  SJ.hud = document.getElementById('springHud'); SJ.needle = document.getElementById('sjNeedle');
+  SJ.pump = document.getElementById('sjPump'); SJ.result = document.getElementById('sjResult');
+  SJ.ring = document.getElementById('sjRing'); SJ.title = document.getElementById('sjTitle'); SJ.sub = document.getElementById('sjSub');
+  return SJ;
+}
+function springTitleForMode() {
+  const D = sjDom(); if (!D.title) return;
+  const key = game.spaceMode ? 'space' : 'earth';
+  if (SJ.titleKey === key) return;
+  SJ.titleKey = key;
+  D.title.textContent = game.spaceMode ? '🚀 SHUTTLE BOOST KICK!' : 'SPRING JUMP!';
+  D.sub.textContent = game.spaceMode ? '셔틀 램프가 튀어 오르는 순간을 탭!' : '보드가 휘었다 튕길 때 골드 존을 탭!';
+}
+function updateSpringUI() {
+  const D = sjDom(); if (!D.hud) return;
+  const sp = game.spring; const on = game.state === 'spring' && !!sp && sp.active;
+  if (on !== SJ.shown) { D.hud.classList.toggle('hidden', !on); D.hud.setAttribute('aria-hidden', on ? 'false' : 'true'); SJ.shown = on; }
+  if (!on) return;
+  springTitleForMode();
+  const n = clamp(sp.needle || 0, 0, 1);
+  if (D.needle) D.needle.style.left = (n * 100).toFixed(1) + '%';
+  if (D.needle) D.needle.classList.toggle('hot', Math.abs(n - SPRING.center) <= SPRING.perfect);
+  const pumpTxt = '펌프 ' + (sp.stage + 1) + '/' + SPRING.stages;
+  if (D.pump && D.pump.textContent !== pumpTxt) D.pump.textContent = pumpTxt;
+  const g = (sp.lastGrade && sp.lastGradeLife > 0) ? sp.lastGrade : null;
+  let txt = '';
+  if (g === 'perfect') txt = 'PERFECT! +35%';
+  else if (g === 'good') txt = 'GOOD! +15%';
+  else if (g === 'miss') txt = 'MISS +0%';
+  if (D.result) {
+    if (D.result.textContent !== txt) D.result.textContent = txt;
+    if (D.result.dataset.g !== (g || '')) { D.result.dataset.g = g || ''; D.result.className = 'sj-result' + (g ? ' ' + g : ''); }
+  }
+}
+function springHitFx(grade) {
+  const D = sjDom();
+  const sp = game.spring;
+  if (grade === 'perfect' && D.ring) { D.ring.classList.remove('go'); void D.ring.offsetWidth; D.ring.classList.add('go'); }
+  if (grade === 'perfect') sp.ringShown = (sp.ringShown || 0) + 1;
+  try { if (navigator.vibrate) { const pat = grade === 'perfect' ? [12, 22, 36] : (grade === 'good' ? 12 : 0); if (pat) navigator.vibrate(pat); } } catch (e) {}
+  if (W3D.ok) CAM.shake = Math.max(CAM.shake || 0, grade === 'perfect' ? 0.32 : (grade === 'good' ? 0.16 : 0));
+}
+HOOKS.onSpringHit = springHitFx;
+
+// ------------------------------------------------------------------ v4.4 실시간 입수각 미니 게이지
+const AG = { el: null, deg: null, lbl: null, needle: null, arc: null, shown: null, G: null };
+function arcPathSvg(cx, cy, r, a0, a1) {
+  const pt = (a) => { const t = a * Math.PI / 180; return [cx + r * Math.cos(t), cy + r * Math.sin(t)]; };
+  const s = pt(a0), e = pt(a1), large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  return 'M' + s[0].toFixed(2) + ' ' + s[1].toFixed(2) + ' A' + r + ' ' + r + ' 0 ' + large + ' 1 ' + e[0].toFixed(2) + ' ' + e[1].toFixed(2);
+}
+function agDom() {
+  if (AG.el) return AG;
+  AG.el = document.getElementById('angleGauge');
+  AG.deg = document.getElementById('agDeg'); AG.lbl = document.getElementById('agLbl');
+  AG.needle = document.getElementById('agNeedle'); AG.arc = document.getElementById('agArc');
+  const zg = document.getElementById('agZoneG'), zy = document.getElementById('agZoneY'), zr = document.getElementById('agZoneR');
+  if (zg) zg.setAttribute('d', arcPathSvg(50, 50, 42, 90, 105));
+  if (zy) zy.setAttribute('d', arcPathSvg(50, 50, 42, 105, 130));
+  if (zr) zr.setAttribute('d', arcPathSvg(50, 50, 42, 130, 270));
+  return AG;
+}
+function updateAngleGauge() {
+  const D = agDom(); if (!D.el) return;
+  const show = game.state === 'diving';
+  if (show !== AG.shown) { D.el.classList.toggle('hidden', !show); D.el.setAttribute('aria-hidden', show ? 'false' : 'true'); AG.shown = show; }
+  if (!show) return;
+  const bend = HOOKS.getSpineBend ? HOOKS.getSpineBend() : 0;
+  const E = evaluateEntry(game.diver.angle - bend);
+  const deg = clamp(E.errDeg, 0, 180);
+  const band = deg <= 15 ? 'ok' : (deg <= 39 ? 'warn' : 'bad');
+  const col = band === 'ok' ? '#4ade80' : (band === 'warn' ? '#facc15' : '#f87171');
+  const lbl = band === 'ok' ? '수직!' : (band === 'warn' ? '주의' : '배치기!');
+  if (D.needle) D.needle.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ' 50 50)');
+  if (D.arc) { D.arc.setAttribute('d', deg > 0.4 ? arcPathSvg(50, 50, 33, 90, 90 + deg) : ''); D.arc.setAttribute('stroke', col); }
+  if (D.deg) { D.deg.textContent = Math.round(deg) + '°'; D.deg.style.color = col; }
+  if (D.lbl) { D.lbl.textContent = lbl; D.lbl.style.color = col; }
+  D.el.dataset.band = band; D.el.dataset.deg = String(Math.round(deg));
+  D.el.dataset.label = lbl;
+  if (AG.G) Object.assign(AG.G, { deg: +deg.toFixed(2), band, label: lbl, color: col, visible: true });
+}
+function gaugeInfo() {
+  const D = agDom();
+  const bend = HOOKS.getSpineBend ? HOOKS.getSpineBend() : 0;
+  const E = evaluateEntry(game.diver.angle - bend);
+  const deg = clamp(E.errDeg, 0, 180);
+  const band = deg <= 15 ? 'ok' : (deg <= 39 ? 'warn' : 'bad');
+  return {
+    visible: !!(D.el && !D.el.classList.contains('hidden')),
+    computedVisible: game.state === 'diving',
+    deg: +deg.toFixed(2), band, label: band === 'ok' ? '수직!' : (band === 'warn' ? '주의' : '배치기!'),
+    domDeg: D.deg ? D.deg.textContent : null, domLbl: D.lbl ? D.lbl.textContent : null,
+    needle: D.needle ? D.needle.getAttribute('transform') : null,
+    state: game.state
+  };
+}
+
+// ------------------------------------------------------------------ v4.4 보드 휨·반동 연출 (스프링보드 피벗)
+function updateBoardSpring() {
+  const bp = S.boardPivot; if (!bp) return;
+  const sp = game.spring;
+  let ang = 0;
+  if (game.state === 'spring' && sp && sp.active) ang = -((sp.needle || 0) ** 1.3) * 0.17 + (sp.kick || 0) * 0.085;
+  else if (game.state === 'diving' && sp && sp.launched && game.diveClock < 0.25) ang = (sp.kick || 0) * 0.085 * (1 - game.diveClock / 0.25);
+  if (Math.abs(bp.rotation.z - ang) > 0.0002) bp.rotation.z = ang;
+}
+
 
 // ------------------------------------------------------------------ v4.0 우주 모드 UI · 해금 이스터에그
 function syncSpaceUI() {
@@ -581,6 +727,8 @@ HOOKS.onSurface = () => {
   }
 };
 HOOKS.audioDiveStart = () => { AudioEngine.unlock(); AudioEngine.startWind(); if (game.spaceMode) AudioEngine.spaceStart(); };
+HOOKS.audioSpringHit = (grade) => { AudioEngine.springJump(grade, false); };
+HOOKS.audioSpringLaunch = (grade) => { AudioEngine.springJump(grade, true); };
 HOOKS.audioWhoosh = (k, kind) => { AudioEngine.whoosh(k, kind, game.slowMotion); };
 HOOKS.audioSplash = (opts) => { AudioEngine.splash(opts); };
 HOOKS.audioUnderwater = (on) => { AudioEngine.underwater(on); };
@@ -600,7 +748,7 @@ function updateCamera3(rawDt) {
   const spK = clamp((spd - 12) / 85, 0, 1);
   let px, py, pz, tx, ty, tz, fovT = 54, rx = 7, ry = 7, rz = 7, rl = 10;
   const aspK = camera.aspect < 1.15 ? clamp((1.15 - camera.aspect) * 38, 0, 26) : 0;   // 세로 화면(모바일)은 좌우 시야 확보
-  if (st === 'ready') {
+  if (st === 'ready' || st === 'spring') {
     const rootY = H + 0.945;
     if (game.spaceMode) {
       // v4.0 우주 타이틀: 우주왕복선(열린 화물칸·플랫폼) + 도약 자세의 다이버 + 지구 곡면·달·토성
@@ -702,12 +850,27 @@ function render3D(rawDt) {
   updateParticles3();
   updateTrail3();
   updateLandmarks();
+  try { updateBoardSpring(); } catch (e) {}
   renderMain();
 }
 
 // ------------------------------------------------------------------ 입력
 function isUI(target) { return !!(target && target.closest && target.closest('button, #sidebar, #gfxPanel, #scorePanel, a, input, label')); }
+let SPRING_TOUCH_AT = 0;
 function handleInputStart(e) {
+  if (game.state === 'spring') {
+    // v4.4: 터치 탭이 골드 존 적중 — 터치의 기본 동작(합성 mousedown/click)을 막고,
+    //      설령 뒤따르는 호환 mousedown 이 오더라도 터치 직후(0.6초)에는 이중 판정하지 않는다
+    if (e && e.type === 'touchstart') {
+      SPRING_TOUCH_AT = performance.now();
+      if (e.cancelable) { try { e.preventDefault(); } catch (err) {} }
+      try { springTap(); } catch (err) {}
+      return;
+    }
+    if (e && e.type === 'mousedown' && performance.now() - SPRING_TOUCH_AT < 600) return;
+    try { springTap(); } catch (err) {}
+    return;
+  }
   if (isUI(e.target)) return;
   game.input.isTouching = true;
   game.input.isDragging = true;
@@ -759,6 +922,17 @@ function bindInputs() {
 
   UI.btnJump.addEventListener('click', startDive);
   UI.btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); startDive(); });
+  // v4.4 시간대 원탭 순환 (낮 → 노을 → 야경)
+  if (UI.btnTod) {
+    UI.btnTod.addEventListener('pointerdown', (e) => e.stopPropagation());
+    UI.btnTod.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); cycleTod(); try { UI.btnTod.blur(); } catch (err) {} });
+  }
+  // v4.4 제자리 점프: 스페이스도 탭 인정 (화면 탭/클릭은 handleInputStart 가 받는다)
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.key === ' ') {
+      if (game.state === 'spring') { e.preventDefault(); springTap(); }
+    }
+  }, true);
   UI.btnReplay.addEventListener('click', () => resetGame(true));
   UI.btnRestartOverlay.addEventListener('click', () => resetGame(true));
 
@@ -788,6 +962,8 @@ function frame(now) {
   const rawDt = Math.min(0.1, Math.max(0.001, (now - lastNow) / 1000 || 0.016));
   lastNow = now;
   try { updateTweens(now); } catch (e) {}
+  try { updateSpringUI(); } catch (e) {}
+  try { updateAngleGauge(); } catch (e) {}
   if (HOLD_RENDER) { if (W3D.ok) render3D(0); return; }   // v3.0 검증용: 시뮬레이션 정지 상태를 rAF로 계속 표시
   if (!PAUSE_RENDER) updateSlowSplash(rawDt);   // 자동 입수 슬로우모션
   if (!PAUSE_RENDER) update(rawDt);             // 물리 (프레임당 timeScale)
@@ -805,7 +981,11 @@ function frame(now) {
 // ------------------------------------------------------------------ 초기화
 function init() {
   updateLabels();
+  // v4.4 저장된 시간대 복원 (낮·노을·야경)
+  try { const t = localStorage.getItem(TOD_STORE_KEY); if (t && TOD_INFO[t]) { S.todKey = t; S.todEnvBase = TOD_INFO[t].env; } } catch (e) {}
   boot3D();
+  try { if (W3D.ok) setTimeOfDay(S.todKey || 'day'); } catch (e) {}
+  todUI();
   initSoundButton();
   bindInputs();
   loadRecords();
@@ -822,9 +1002,52 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.3-s3',
+  version: 'v4.4',
   get game() { return game; }, P,
   GFX,
+  // v4.4 제자리 점프 · 시간대 · 입수각 미니 게이지 · 코칭 검증 핸들
+  spring: () => Object.assign(springInfo(), { ringShown: game.spring.ringShown || 0 }),
+  springTap: (g) => springTap(g),
+  springUI: () => {
+    const D = sjDom(); const sp = game.spring;
+    const box = D.hud ? D.hud.getBoundingClientRect() : null;
+    return {
+      hidden: D.hud ? D.hud.classList.contains('hidden') : null,
+      title: D.title ? D.title.textContent : null, sub: D.sub ? D.sub.textContent : null,
+      pump: D.pump ? D.pump.textContent : null, result: D.result ? D.result.textContent : null, resultClass: D.result ? D.result.className : null,
+      needleLeft: D.needle ? D.needle.style.left : null,
+      ringGo: D.ring ? D.ring.classList.contains('go') : null,
+      box: box ? { l: Math.round(box.left), t: Math.round(box.top), r: Math.round(box.right), b: Math.round(box.bottom), w: Math.round(box.width), h: Math.round(box.height) } : null,
+      spaceMode: !!game.spaceMode, state: game.state
+    };
+  },
+  tod: () => ({ key: S.todKey || 'day', label: (TOD_INFO[S.todKey || 'day'] || TOD_INFO.day).label, icon: (TOD_INFO[S.todKey || 'day'] || TOD_INFO.day).icon }),
+  setTod: (k) => setTodKey(k),
+  cycleTod: () => cycleTod(),
+  todInfo: () => {
+    if (!W3D.ok) return { ok: false };
+    const M = S.mat, W = S.waterUni, U = RT.skyUni;
+    return {
+      ok: true, key: S.todKey || 'day', ls: (() => { try { return localStorage.getItem(TOD_STORE_KEY); } catch (e) { return null; } })(),
+      btn: UI.btnTod ? { text: (UI.btnTod.innerText || '').replace(/\s+/g, ' ').trim(), tod: UI.btnTod.dataset.tod || null } : null,
+      skyTop: '#' + U.uTop.value.getHexString(), skyMid: '#' + U.uMid.value.getHexString(), skyBot: '#' + U.uBot.value.getHexString(),
+      sunCol: '#' + U.uSunCol.value.getHexString(), sunDir: [ +U.uSunDir.value.x.toFixed(2), +U.uSunDir.value.y.toFixed(2), +U.uSunDir.value.z.toFixed(2) ],
+      starK: +U.uStarK.value.toFixed(3), hemiI: +(RT.hemiLight ? RT.hemiLight.intensity : 0).toFixed(3),
+      dirI: +(RT.dirLight ? RT.dirLight.intensity : 0).toFixed(3), rimI: +(RT.rimLight ? RT.rimLight.intensity : 0).toFixed(3),
+      exposure: +(RT.renderer ? RT.renderer.toneMappingExposure : 0).toFixed(3),
+      envZone: S.envZone,
+      emissive: {
+        glass: M.glass ? +M.glass.emissiveIntensity.toFixed(2) : null, city: M.city ? +M.city.emissiveIntensity.toFixed(2) : null,
+        cityGlass: M.cityGlass ? +M.cityGlass.emissiveIntensity.toFixed(2) : null, lotte: M.lotteGlass ? +M.lotteGlass.emissiveIntensity.toFixed(2) : null,
+        burj: M.burjGlass ? +M.burjGlass.emissiveIntensity.toFixed(2) : null, eiffel: M.eiffel ? +M.eiffel.emissiveIntensity.toFixed(2) : null,
+        eiffelEmissive: M.eiffel ? '#' + M.eiffel.emissive.getHexString() : null, flame: M.flame ? +M.flame.emissiveIntensity.toFixed(2) : null,
+        gold: M.gold ? +M.gold.emissiveIntensity.toFixed(2) : null, poolFloor: M.poolFloor ? +M.poolFloor.emissiveIntensity.toFixed(2) : null
+      },
+      water: { poolLight: W ? +W.uPoolLight.value.toFixed(2) : null, deep: W ? '#' + W.uDeep.value.getHexString() : null, pool: W ? '#' + W.uPoolCol.value.getHexString() : null }
+    };
+  },
+  gauge: () => gaugeInfo(),
+  uiSync: () => { try { updateSpringUI(); updateAngleGauge(); return 'ok'; } catch (e) { return String((e && e.stack) || e); } },
   // v4.1 850m 3초 홀드 해금 검증 핸들
   unlockHold: unlockHoldInfo,
   cancelHold: () => { cancelUnlockHold(); return unlockHoldInfo(); },
@@ -865,7 +1088,8 @@ window.__sky = {
       updateSplash3(dt * clamp(game.timeScale, 0.02, 1)); updateParticles3(); updateTrail3(); updateLandmarks();
     }
   },
-  dive: () => startDive(),
+  dive: (opts) => startDive(Object.assign({ skipSpring: true }, opts || {})),
+  diveSpring: () => startDive(),
   reset: (full) => resetGame(full !== false),
   setHeight: (m) => { UI.inpHeight.value = String(m); if (game.state === 'ready') resetGame(false); },
   tuck: (on) => { game.input.isTouching = !!on; },

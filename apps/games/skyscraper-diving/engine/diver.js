@@ -522,6 +522,20 @@ export function poseDiver(dt) {
       cL = [0.20 + 0.05 * w1, 0.27 + 0.05 * w1, 0.20]; cR = [0.20 + 0.05 * w2, 0.27 + 0.05 * w2, 0.20];
       spL = spR = 0.05; thL = thR = 0.40;
     }
+  } else if (st === 'spring') {
+    // v4.4 제자리 점프: 보드 끝에서 무릎을 굽혀 움츠렸다가(load) 탭 순간(rel) 탄성으로 튀어오른다
+    const sp = game.spring || {};
+    const rel = clamp(sp.kick || 0, 0, 1);
+    const load = clamp((-sp.dip || 0) / 0.20, 0, 1) * (1 - Math.min(1, rel));
+    hip = lerp(0.04, 0.82, load) - 0.16 * rel;
+    knee = lerp(0.06, 1.24, load) - 0.24 * rel;
+    ankle = -0.12 - 0.28 * load;
+    // 팔: 뒤로 당겼다가(load) 발사 순간 위로 쓸어 올린다
+    eL = lerp(0.14, 2.35, load) * (1 - 0.55 * rel); eR = 0.14 + (eL - 0.14) * 0.97;
+    bL = bR = 0.18 + 0.22 * load;
+    aL = aR = 0.26 + 0.18 * load;
+    waistT = 0.03 + 0.26 * load; headT = -0.08 + 0.14 * load;
+    cL = cR = [0.18, 0.22, 0.18]; spL = spR = 0.035; thL = thR = 0.40;
   } else {
     eL = eR = 0.13 + Math.sin(t * 1.6) * 0.025; bL = bR = 0.15; aL = aR = 0.11;
     waistT = 0.0; headT = 0.0; hip = 0.03; knee = 0.05; ankle = -0.03;
