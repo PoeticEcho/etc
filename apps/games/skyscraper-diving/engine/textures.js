@@ -681,7 +681,7 @@ export function buildTextures() {
   T.facadeConc = makeFacadeSet('conc');
   T.facadeRes = makeFacadeSet('res');
   T.lotteTex = makeFacadeSet('lotte');
-  T.burjTex = makeFacadeSet('burj');
+  // v4.3 2단계: T.burjTex(512² 구 파사드)는 고해상도 T.burjFacade 로 대체되어 제거(텍스처 메모리 절약)
   // 녹청(자유의 여신상) 세로 줄무늬 알베도
   T.patinaAlbedo = (function () {
     const cv = makeCanvas(256, 256, (g, w, h) => {
@@ -704,6 +704,113 @@ export function buildTextures() {
       for (let i = 0; i < 900; i++) { const v = 114 + Math.floor(rss() * 28); g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.5)'; const s = 1 + rss() * 3; g.beginPath(); g.ellipse(rss() * w, rss() * h, s, s * 0.5, 0, 0, TAU); g.fill(); }
     });
     return heightToNormal(cv, 0.5);
+  })();
+  // ====================================================================
+  // v4.3 2단계: 롯데월드타워 다이아그리드 + 부르즈 할리파 고해상도 커튼월
+  // ====================================================================
+  // ② 롯데월드타워 사선 다이아그리드 오버레이 (알파 텍스처 — 타워 외피 위에 얹는 얇은 격자)
+  T.lotteDiagrid = (function () {
+    const SZ = 256;
+    const cv = makeCanvas(SZ, SZ, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      const line = (x0, y0, x1, y1, lw, col) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+      // 타일을 넘어 이어지는 두 방향 사선(합성 다이아몬드) — 128px 주기
+      for (let k = -2; k <= 2; k++) {
+        const o = k * 128;
+        // 그림자 선(입체감)
+        line(o + 4, 4, o + w + 4, h + 4, 9, 'rgba(18,44,72,0.42)');
+        line(o + w + 4, 4, o + 4, h + 4, 9, 'rgba(18,44,72,0.42)');
+      }
+      for (let k = -2; k <= 2; k++) {
+        const o = k * 128;
+        // 금속 멀리언(하이라이트)
+        line(o, 0, o + w, h, 5, 'rgba(232,244,255,0.92)');
+        line(o + w, 0, o, h, 5, 'rgba(232,244,255,0.92)');
+      }
+      // 교차점 노드
+      g.fillStyle = 'rgba(245,250,255,0.95)';
+      for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+        const x = i * 128, y = j * 128; g.beginPath(); g.arc(x, y, 5, 0, TAU); g.fill();
+      }
+    });
+    const t = texFromCanvas(cv, { srgb: true });
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  })();
+  // ③ 부르즈 할리파 고해상도 유리 커튼월 (1024² — 4베이 × 4개 층 = 16m × 16m 타일)
+  //    알루미늄 세로 멀리언 + 수평 층선(스팬드럴) + 반사 유리 + 실내 블라인드
+  T.burjFacade = (function () {
+    const SZ = 1024, BAYS = 4, FLOORS = 4, bw = SZ / BAYS, fh = SZ / FLOORS;
+    const rss = rng(8305);
+    const alb = makeCanvas(SZ, SZ, (g) => {
+      // 유리 바탕 — 하늘 반사 그라데이션(위 밝고 아래 살짝 짙음)
+      const base = g.createLinearGradient(0, 0, 0, SZ);
+      base.addColorStop(0, '#7ea9c9'); base.addColorStop(0.5, '#6a97ba'); base.addColorStop(1, '#5a86aa');
+      g.fillStyle = base; g.fillRect(0, 0, SZ, SZ);
+      const pal = ['#6f9fc4', '#83b1d3', '#5d8db2', '#93bcd9', '#77a5c8', '#55819f'];
+      for (let r = 0; r < FLOORS; r++) for (let c = 0; c < BAYS; c++) {
+        const x = c * bw, y = r * fh;
+        // 판유리 1장 = 베이 폭 안에서 좌우 2장(짧은 멀리언으로 분할)
+        for (let s = 0; s < 2; s++) {
+          const px = x + s * bw / 2, pw = bw / 2;
+          g.fillStyle = pal[Math.floor(rss() * pal.length)];
+          g.fillRect(px + 3, y + 16, pw - 6, fh - 30);
+          // 위→아래 하늘 반사 그라데이션
+          const gr = g.createLinearGradient(0, y + 16, 0, y + fh - 14);
+          gr.addColorStop(0, 'rgba(238,248,255,0.42)'); gr.addColorStop(0.45, 'rgba(210,235,255,0.10)'); gr.addColorStop(1, 'rgba(14,38,64,0.30)');
+          g.fillStyle = gr; g.fillRect(px + 3, y + 16, pw - 6, fh - 30);
+          // 실내 블라인드 · 사무실 불빛 실루엣
+          if (rss() < 0.5) { g.fillStyle = 'rgba(18,40,66,0.26)'; g.fillRect(px + 4, y + 18, pw - 8, (fh - 32) * (0.10 + rss() * 0.30)); }
+          if (rss() < 0.32) { g.fillStyle = 'rgba(255,232,186,0.18)'; g.fillRect(px + pw * (0.15 + rss() * 0.4), y + fh * 0.42, pw * 0.2, fh * 0.3); }
+          // 판유리 사선 반사 하이라이트
+          g.save(); g.beginPath(); g.rect(px + 3, y + 16, pw - 6, fh - 30); g.clip();
+          g.fillStyle = 'rgba(232,246,255,0.13)'; g.beginPath();
+          const o = (c * 37 + r * 53 + s * 29) % 60; g.moveTo(px + o - 10, y + fh); g.lineTo(px + o + pw * 0.5, y); g.lineTo(px + o + pw * 0.5 + 26, y); g.lineTo(px + o + 16, y + fh); g.closePath(); g.fill();
+          g.restore();
+          // 짧은 세로 멀리언(판 사이) — 알루미늄
+          g.fillStyle = '#c9d8e4'; g.fillRect(px - 2, y + 14, 4, fh - 26);
+        }
+        // 긴 세로 멀리언(베이 경계) — 밝은 알루미늄 + 그림자
+        g.fillStyle = '#e9f1f7'; g.fillRect(x - 5, y, 10, fh);
+        g.fillStyle = 'rgba(20,40,60,0.55)'; g.fillRect(x + 5, y, 3, fh);
+        g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x - 7, y, 2, fh);
+      }
+      // 수평 층선(스팬드럴) — 불투명 알루미늄 띠 + 상단 하이라이트/하단 그림자
+      for (let r = 0; r <= FLOORS; r++) {
+        const y = r * fh;
+        g.fillStyle = '#cfdbe6'; g.fillRect(0, y - 7, SZ, 14);
+        g.fillStyle = 'rgba(255,255,255,0.75)'; g.fillRect(0, y - 7, SZ, 3);
+        g.fillStyle = 'rgba(16,36,58,0.55)'; g.fillRect(0, y + 6, SZ, 4);
+      }
+      // 미세 노이즈
+      for (let i = 0; i < 2600; i++) { const v = rss() < 0.5 ? 255 : 0; g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.03)'; g.fillRect(rss() * SZ, rss() * SZ, 3, 3); }
+    });
+    const em = makeCanvas(SZ, SZ, (g) => {
+      g.fillStyle = '#000'; g.fillRect(0, 0, SZ, SZ);
+      const r2 = rng(8377);
+      for (let r = 0; r < FLOORS; r++) for (let c = 0; c < BAYS; c++) {
+        if (r2() < 0.10) {
+          const x = c * bw, y = r * fh, s = r2() < 0.5 ? 0 : 1;
+          g.fillStyle = r2() < 0.8 ? 'rgba(255,214,140,0.95)' : 'rgba(196,232,255,0.9)';
+          g.fillRect(x + s * bw / 2 + 8, y + 22, bw / 2 - 16, fh - 44);
+        }
+      }
+    });
+    const ht = makeCanvas(SZ, SZ, (g) => {
+      g.fillStyle = '#909090'; g.fillRect(0, 0, SZ, SZ);
+      for (let r = 0; r < FLOORS; r++) for (let c = 0; c < BAYS; c++) {
+        const x = c * bw, y = r * fh;
+        g.fillStyle = '#f4f4f4'; g.fillRect(x - 5, y - 7, 10, fh + 14); g.fillRect(0, y - 7, SZ, 14);
+        g.fillStyle = '#5a5a5a'; g.fillRect(x + bw / 2 - 2, y + 14, 4, fh - 26);
+        g.fillStyle = '#b0b0b0'; g.fillRect(x + 3, y + 16, bw - 6, fh - 30);
+      }
+    });
+    // 발광 맵은 512²로 줄여 업로드(드문 실내 불빛이라 해상도 여유)
+    const emS = makeCanvas(512, 512, (g) => { g.drawImage(em, 0, 0, 512, 512); });
+    return {
+      albedo: texFromCanvas(alb, { srgb: true }), emissive: texFromCanvas(emS, { srgb: true }),
+      normal: heightToNormal(ht, 1.8)
+    };
   })();
   T.markers = {};
   S.tex = T;

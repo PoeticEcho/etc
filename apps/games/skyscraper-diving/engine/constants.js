@@ -56,7 +56,8 @@ export const LMS = [
   { key: 'platform', name: '올림픽 다이빙대', h: 10, x: 30, z: -32, yaw: -1.87, tick: 4 },
   { key: 'statue', name: '자유의 여신상', h: 93, x: 35, z: -156, yaw: -0.21, tick: 9 },
   { key: 'eiffel', name: '에펠탑', h: 300, x: 333, z: -335, yaw: 0.52, tick: 16 },
-  { key: 'lotte', name: '롯데월드타워', h: 555, x: 209, z: -865, yaw: 0.62, tick: 22 },
+  // v4.3 2단계: 롯데월드타워 x 209 → 300 (+91m) — 10m 기본 시점에서 여신상(NDC −0.46~−0.25) 뒤에 완전히 먹히지 않고 바로 오른쪽에 서도록 최소 이동
+  { key: 'lotte', name: '롯데월드타워', h: 555, x: 300, z: -865, yaw: 0.62, tick: 22 },
   { key: 'burj', name: '부르즈 할리파', h: 828, x: 734, z: -1122, yaw: 0.40, tick: 30 }
 ];
 
@@ -76,7 +77,7 @@ export const SOUND_STORE_KEY = 'skyscraper-diving-sound-v1';
 export const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
 export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
-export const APP_VERSION = 'v4.3-s1';
+export const APP_VERSION = 'v4.3-s2';
 
 // ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)
 // 시뮬레이션 낙하 높이 1,500m(3D 미터 그대로 사용) = 표시 고도 100,000m(100km)에서 0m까지 압축 매핑.
