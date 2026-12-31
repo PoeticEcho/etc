@@ -78,7 +78,20 @@ export const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
 export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
-export const APP_VERSION = 'v4.4';
+export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
+export const APP_VERSION = 'v4.5';
+
+// ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
+// 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
+// levels: 대기(타이틀) 0.38 · 낙하/제자리 점프/재진입 0.22 · 입수 직후 1.2초 0.14 · 결과 화면 0.35
+export const BGM = {
+  tracks: { day: 'bgm-day.mp3', sunset: 'bgm-sunset.mp3', night: 'bgm-night.mp3', space: 'bgm-space.mp3' },
+  keys: ['day', 'sunset', 'night', 'space'],
+  crossfade: 1.2,          // 트랙 전환 크로스페이드(초)
+  entryDuckSec: 1.2,       // 입수 직후 추가 덕킹 유지(초)
+  levels: { title: 0.38, dive: 0.22, entry: 0.14, result: 0.35 },
+  prefetchDelayMs: 700     // 현재 시간대 곡을 먼저 로드한 뒤 나머지 3곡 idle 프리로드 지연
+};
 
 // ------------------------------------------------------------------ v4.4 제자리 점프(스프링보드 반동 타이밍) 상수
 // DIVE! 후 2회 펌프 → 발사. 한 펌프 구간 1.15초(최대 2.3초 ≥ 요구 1.8~2.5초 이내).

@@ -1,13 +1,14 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.4 — main.js
+   스카이스크래퍼 다이빙 v4.5 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
    (v4.1: 우주 해금 = 850m 끝에서 3초 홀드 — 3→2→1 카운트다운·원형 게이지·틱 사운드·진동, 손 떼거나 내리면 즉시 취소)
    (v4.2: 모바일 짧은 우주 힌트 칩 · 우주 연출 품질 계수(퍼프/스파크/후광/pixelRatio) · 원경 랜드마크 안개 완화)
    (v4.4: 제자리 점프(스프링보드 반동 타이밍) UI · 낮/노을/야경 시간대 스위치 · 실시간 입수각 미니 게이지 · 결과 1줄 코칭)
+   (v4.5: BGM 4종 심리스 무한 루프 — 시간대/우주 모드 자동 크로스페이드 · SFX 자동 덕킹 · 🎵 음악 / 🔊 효과음 분리 토글)
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, TOD_STORE_KEY } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, TOD_STORE_KEY, BGM } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
@@ -51,6 +52,9 @@ Object.assign(UI, {
   btnSound: document.getElementById('btn-sound'),
   soundIc: document.getElementById('sound-ic'),
   soundText: document.getElementById('sound-text'),
+  btnBgm: document.getElementById('btn-bgm'),
+  bgmIc: document.getElementById('bgm-ic'),
+  bgmText: document.getElementById('bgm-text'),
   fallback: document.getElementById('webglFallback'),
   fallbackWhy: document.getElementById('fallbackWhy'),
   cloudOverlay: document.getElementById('cloudOverlay'),
@@ -143,6 +147,8 @@ function setTodKey(key) {
   const k = setTimeOfDay(key) || 'day';
   try { localStorage.setItem(TOD_STORE_KEY, k); } catch (e) {}
   todUI();
+  // v4.5: 시간대(낮·노을·야경)에 맞는 BGM 트랙으로 자동 크로스페이드 (우주 모드 중이면 space 유지)
+  try { AudioEngine.setBgmScene(game.spaceMode ? 'space' : k); } catch (e) {}
   return k;
 }
 function cycleTod() {
@@ -278,6 +284,8 @@ function syncSpaceUI() {
   if (UI.lblHeight) UI.lblHeight.innerText = game.spaceMode ? '🚀 우주 100km' : (UI.inpHeight ? UI.inpHeight.value + 'm' : '');
   if (unlocked && HOLD.active) cancelUnlockHold();
   updateTopHint();
+  // v4.5: 우주 모드 진입/이탈 시 bgm-space.mp3 ↔ 현재 시간대 BGM 자동 크로스페이드
+  try { AudioEngine.setBgmScene(game.spaceMode ? 'space' : (S.todKey || 'day')); } catch (e) {}
 }
 setSpaceSyncHook(syncSpaceUI);
 
@@ -542,20 +550,35 @@ function startUnlockSequence() {
   unlockSpaceNow();
 }
 
-// ------------------------------------------------------------------ 사운드 버튼 UI
+// ------------------------------------------------------------------ 사운드 버튼 UI (v4.5: 🔊 효과음 · 🎵 음악 분리)
 function syncSoundUI(muted) {
   if (!UI.btnSound) return;
   const m = !!muted;
   if (UI.soundIc) UI.soundIc.textContent = m ? '🔇' : '🔊';
-  if (UI.soundText) UI.soundText.textContent = m ? '소리 꺼짐' : '소리 켜짐';
+  if (UI.soundText) UI.soundText.textContent = '효과음';
   UI.btnSound.classList.toggle('off', m);
+  UI.btnSound.classList.toggle('on', !m);
   UI.btnSound.setAttribute('aria-pressed', m ? 'false' : 'true');
   UI.btnSound.setAttribute('aria-label', m ? '효과음 켜기' : '효과음 끄기');
+  UI.btnSound.title = m ? '효과음 꺼짐 — 누르면 켜기' : '효과음 켜짐 — 누르면 끄기';
+}
+function syncBgmUI(on) {
+  if (!UI.btnBgm) return;
+  const o = on !== false;
+  if (UI.bgmIc) UI.bgmIc.textContent = o ? '🎵' : '🔇';
+  if (UI.bgmText) UI.bgmText.textContent = '음악';
+  UI.btnBgm.classList.toggle('on', o);
+  UI.btnBgm.classList.toggle('off', !o);
+  UI.btnBgm.setAttribute('aria-pressed', o ? 'true' : 'false');
+  UI.btnBgm.setAttribute('aria-label', o ? '배경음악 끄기' : '배경음악 켜기');
+  UI.btnBgm.title = o ? '배경음악 켜짐 — 누르면 끄기' : '배경음악 꺼짐 — 누르면 켜기';
 }
 function initSoundButton() {
   AudioEngine.onMuteChange = syncSoundUI;
+  AudioEngine.onBgmChange = syncBgmUI;
   AudioEngine.init();
   syncSoundUI(AudioEngine.muted);
+  syncBgmUI(AudioEngine.isMusicOn());
   if (UI.btnSound) {
     UI.btnSound.addEventListener('pointerdown', (e) => e.stopPropagation());
     UI.btnSound.addEventListener('click', (e) => {
@@ -565,7 +588,16 @@ function initSoundButton() {
       try { UI.btnSound.blur(); } catch (err) {}
     });
   }
-  // 첫 사용자 제스처에 AudioContext unlock
+  if (UI.btnBgm) {
+    UI.btnBgm.addEventListener('pointerdown', (e) => e.stopPropagation());
+    UI.btnBgm.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      AudioEngine.unlock();
+      AudioEngine.toggleMusic();
+      try { UI.btnBgm.blur(); } catch (err) {}
+    });
+  }
+  // 첫 사용자 제스처에 AudioContext unlock (+ BGM 시작)
   const unlockOnce = () => {
     try { AudioEngine.unlock(); } catch (e) {}
   };
@@ -975,6 +1007,17 @@ function frame(now) {
     const windK = (game.spaceMode && spS?.ready) ? clamp(1 - (spS.wSpace * 0.97 + spS.wReentry * 0.5 + spS.wStrato * 0.12), 0, 1) : 1;
     AudioEngine.updateWind(clamp((spd - 6) / 100, 0, 1) * windK, rawDt, game.state === 'diving', game.slowMotion ? 1 : 0);
   } catch (e) {}
+  // v4.5 BGM 자동 덕킹: 대기 0.38 · 낙하/제자리 점프/재진입 0.22 · 입수 직후 1.2초 0.14 · 결과 화면 0.35
+  try {
+    const st = game.state;
+    let lv = BGM.levels.title, md = 'title';
+    if (st === 'diving' || st === 'spring') { lv = BGM.levels.dive; md = 'dive'; }
+    else if (st === 'finished') {
+      if ((game.finishT || 0) < BGM.entryDuckSec) { lv = BGM.levels.entry; md = 'entry'; }
+      else { lv = BGM.levels.result; md = 'result'; }
+    }
+    AudioEngine.setBgmDuck(lv, md);
+  } catch (e) {}
   if (W3D.ok && !PAUSE_RENDER) render3D(rawDt);
 }
 
@@ -994,6 +1037,8 @@ function init() {
     if (qp.get('space') === '1') { markSpaceUnlocked(); game.spaceMode = true; }
   } catch (e) {}
   resetGame(false);
+  // v4.5 BGM: 현재 시간대(기본 day) 곡 먼저 로드 → 나머지 3곡은 idle 프리페치 (첫 사용자 제스처에 재생 시작)
+  try { AudioEngine.bgmPrefetch(game.spaceMode ? 'space' : (S.todKey || 'day')); } catch (e) {}
   syncSlowUI();
   syncSpaceUI();
   lastNow = performance.now();
@@ -1002,7 +1047,7 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.4',
+  version: 'v4.5',
   get game() { return game; }, P,
   GFX,
   // v4.4 제자리 점프 · 시간대 · 입수각 미니 게이지 · 코칭 검증 핸들
@@ -1143,7 +1188,17 @@ window.__sky = {
     spaceStart: () => AudioEngine.spaceStart(),
     spaceStop: () => AudioEngine.spaceStop(),
     info: () => AudioEngine.info(),
-    stats: () => AudioEngine.stats()
+    stats: () => AudioEngine.stats(),
+    // v4.5 BGM 검증 핸들
+    bgm: () => AudioEngine.bgmInfo(),
+    bgmScene: (key) => AudioEngine.setBgmScene(key),
+    bgmToggle: () => { const m = AudioEngine.toggleMusic(); syncBgmUI(m); return m; },
+    bgmMusic: (on) => { const m = AudioEngine.setMusic(on); syncBgmUI(m); return m; },
+    bgmDuck: (level, mode) => { AudioEngine.setBgmDuck(level, mode); return AudioEngine.bgmInfo().duck; },
+    bgmPrefetch: (key) => { AudioEngine.bgmPrefetch(key); return true; },
+    bgmFallback: () => AudioEngine.bgmForceFallback(),
+    bgmWebAudio: () => AudioEngine.bgmUseWebAudio(),
+    bgmIsOn: () => AudioEngine.isMusicOn()
   },
   aircut: airState,
   dbg: { S, get scene() { return RT.scene; }, get camera() { return RT.camera; }, get renderer() { return RT.renderer; }, get THREE() { return window.THREE; }, get RT() { return RT; }, AirClip: AIR, get POST() { return POST; } }

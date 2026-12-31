@@ -7,8 +7,29 @@
      · 입수 스플래시 "풍덩!" : 4단계(rip·clean·normal·belly) — 수면 임팩트 트랜지언트 + 저역 캐비티 공진 + 10~35개 물방울 스프레이 그레인 + 잔물결 테일 + 야외 리버브
      · 수중: 로우패스 먹먹함 + 깊은 럼블 + 동글동글한 기포 팝 · 부상 · 결과 벨/패드 아르페지오
      · 음소거 localStorage 저장 · 첫 사용자 제스처에 AudioContext unlock
+     · v4.5 배경음악(BGM) 4종 — AudioContext+AudioBufferSourceNode(loop=true) 샘플 단위 갭리스 무한 루프
+         · 지연 로딩(현재 시간대 곡 먼저 → 나머지 idle 프리페치, 실패해도 게임/SFX 무관)
+         · 시간대(낮·노을·야경)/🚀 우주 모드 자동 전환 1.2초 크로스페이드 · SFX 자동 덕킹 · 🎵 음악 토글(localStorage)
+         · Web Audio 불가/디코드 실패 시 HTMLAudioElement(loop) 폴백
    ============================================================================ */
-import { clamp, SOUND_STORE_KEY } from './constants.js';
+import { clamp, SOUND_STORE_KEY, BGM, BGM_STORE_KEY } from './constants.js';
+
+// ---- v4.5 BGM 내부 상태
+const BGMX = {
+  mode: 'none',            // 'webaudio' | 'htmlaudio' | 'none'
+  musicOn: true,           // 🎵 음악 토글
+  scene: 'day',            // 원하는 트랙(현재 시간대/우주)
+  current: null,           // 실제 재생 중인 대표 트랙
+  raw: {}, rawBytes: {}, buffers: {}, decoded: {}, loadState: {}, loading: {}, decoding: {},
+  nodes: [],               // [{ key, src, gain, loop, stopping, stopAt, startedAt }]
+  switches: 0, crossfades: 0, errors: 0, started: false, fallback: false, lastSwitch: null,
+  duckLevel: BGM.levels.title, duckTarget: BGM.levels.title, duckMode: 'title', duckChanges: 0, duckHistory: [],
+  html: {}, htmlCur: null, htmlTimer: 0,
+  prefetchScheduled: false
+};
+const BGM_URL = (key) => {
+  try { return new URL('../audio/' + BGM.tracks[key], import.meta.url).href; } catch (e) { return 'skyscraper-diving/audio/' + BGM.tracks[key]; }
+};
 
 const S = {
   nodes: 0, whooshes: 0, bubbles: 0, surfaces: 0, results: 0, errors: 0,
@@ -27,7 +48,7 @@ export const AudioEngine = {
   dryGain: null, revSend: null, convolver: null, wetGain: null, irBuf: null,
   wind: null, wbub: null, rumble: null, muted: false, unlocked: false, ready: false,
   spaceDrone: null, heart: null, plasma: null, crackle: null, _spaceMixLast: { s: -1, p: -1 },
-  onMuteChange: null, _grains: 0, _slowK: 0,
+  onMuteChange: null, onBgmChange: null, bgmOut: null, _grains: 0, _slowK: 0,
 
   // ---- 초기화 (음소거 저장값 로드 — AudioContext 는 첫 제스처/호출 시 지연 생성)
   init() {
@@ -35,6 +56,11 @@ export const AudioEngine = {
       const saved = localStorage.getItem(SOUND_STORE_KEY);
       this.muted = saved === 'off';
     } catch (e) { this.muted = false; }
+    try {
+      const b = localStorage.getItem(BGM_STORE_KEY);
+      BGMX.musicOn = b !== 'off';
+    } catch (e) { BGMX.musicOn = true; }
+    BGMX.duckTarget = BGM.levels.title; BGMX.duckLevel = BGM.levels.title; BGMX.duckMode = 'title';
     return true;
   },
 
@@ -66,7 +92,14 @@ export const AudioEngine = {
       this._buildWind();
       this._buildUnderwaterLoop();
       this._buildSpaceLoops();
+      // v4.5 BGM 출력 버스 — SFX 마스터(master)와 분리: SFX 음소거와 무관하게 🎵 음악 토글로만 제어,
+      // 덕킹 레벨(0.38/0.22/0.14/0.35)은 이 bgmOut 게인 하나로 조절한다.
+      if (BGMX.mode !== 'htmlaudio') {
+        this.bgmOut = ctx.createGain(); this.bgmOut.gain.value = 0; this.bgmOut.connect(ctx.destination);
+        BGMX.mode = 'webaudio';
+      }
       this.ready = true;
+      this._bgmOnCtx();
       return true;
     } catch (e) { S.errors++; console.warn('[sky] audio init', e && e.message); this.ctx = null; return false; }
   },
@@ -382,11 +415,16 @@ export const AudioEngine = {
 
   // ---- 사용자 제스처 unlock
   unlock() {
-    if (!this._ensure()) return false;
+    if (!this._ensure()) {
+      // Web Audio 불가 → HTMLAudioElement 폴백으로 BGM 이라도 재생
+      if (BGMX.mode === 'none' || BGMX.mode === 'htmlaudio') { BGMX.mode = 'htmlaudio'; if (BGMX.musicOn) { try { this._bgmStartHtml(BGMX.scene); } catch (e) {} } }
+      return false;
+    }
     try {
       if (this.ctx.state === 'suspended') { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
       this.unlocked = true;
     } catch (e) { S.errors++; }
+    try { if (BGMX.musicOn) this._bgmSync(); } catch (e) { BGMX.errors++; }
     return this.ctx.state === 'running' || this.ctx.state === 'suspended';
   },
 
@@ -778,6 +816,290 @@ export const AudioEngine = {
     } catch (e) { S.errors++; }
   },
 
+  // ====================================================================== v4.5 BGM (배경음악 4종 · 심리스 무한 루프)
+  // ---- 지연 로딩: 현재 씬 곡을 1순위로 fetch, 나머지 3곡은 idle 때 백그라운드 프리페치(실패해도 게임/SFX 무관)
+  bgmPrefetch(sceneKey) {
+    try {
+      if (sceneKey && BGM.tracks[sceneKey]) BGMX.scene = sceneKey;
+      this._bgmLoad(BGMX.scene);
+      if (BGMX.prefetchScheduled) return;
+      BGMX.prefetchScheduled = true;
+      const rest = () => { for (const k of BGM.keys) { if (k !== BGMX.scene) { try { this._bgmLoad(k); } catch (e) {} } } };
+      if (typeof window.requestIdleCallback === 'function') {
+        try { window.requestIdleCallback(rest, { timeout: 2500 }); return; } catch (e) {}
+      }
+      setTimeout(rest, BGM.prefetchDelayMs);
+    } catch (e) { BGMX.errors++; }
+  },
+
+  _bgmLoad(key) {
+    if (!BGM.tracks[key]) key = 'day';
+    if (BGMX.buffers[key]) return Promise.resolve(BGMX.buffers[key]);
+    if (BGMX.loading[key]) return BGMX.loading[key];
+    let p;
+    if (BGMX.raw[key]) p = Promise.resolve(BGMX.raw[key]);
+    else {
+      BGMX.loadState[key] = 'loading';
+      p = fetch(BGM_URL(key))
+        .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+        .then((ab) => { BGMX.raw[key] = ab; BGMX.rawBytes[key] = ab.byteLength; BGMX.loadState[key] = 'fetched'; return ab; })
+        .catch((e) => {
+          BGMX.loadState[key] = 'error'; BGMX.errors++;
+          try { console.warn('[sky] bgm fetch', key, e && e.message); } catch (_) {}
+          if (BGMX.scene === key && BGMX.musicOn) this._bgmFallbackStart(key);
+          return null;
+        });
+    }
+    p = p.then((ab) => {
+      if (!ab) return null;
+      if (this.ctx && BGMX.mode !== 'htmlaudio' && !BGMX.buffers[key]) return this._bgmDecode(key);
+      return null;
+    });
+    const done = p.then((buf) => { delete BGMX.loading[key]; return buf; }, () => { delete BGMX.loading[key]; return null; });
+    BGMX.loading[key] = done;
+    return done;
+  },
+
+  _bgmDecode(key) {
+    if (BGMX.buffers[key]) return Promise.resolve(BGMX.buffers[key]);
+    const ab = BGMX.raw[key]; if (!ab || !this.ctx) return Promise.resolve(null);
+    if (BGMX.decoding[key]) return BGMX.decoding[key];
+    let copy; try { copy = ab.slice(0); } catch (e) { copy = ab; }
+    BGMX.loadState[key] = 'decoding';
+    let pr;
+    try {
+      pr = this.ctx.decodeAudioData(copy).then((buf) => {
+        BGMX.buffers[key] = buf;
+        BGMX.decoded[key] = { duration: +buf.duration.toFixed(3), channels: buf.numberOfChannels, sampleRate: buf.sampleRate, length: buf.length };
+        BGMX.loadState[key] = 'ready'; delete BGMX.decoding[key];
+        if (BGMX.scene === key && BGMX.musicOn && this.ctx && BGMX.mode !== 'htmlaudio') this._bgmStart(key);
+        return buf;
+      }).catch((e) => {
+        BGMX.loadState[key] = 'error'; BGMX.errors++; delete BGMX.decoding[key];
+        try { console.warn('[sky] bgm decode', key, e && e.message); } catch (_) {}
+        if (BGMX.scene === key && BGMX.musicOn) this._bgmFallbackStart(key);
+        return null;
+      });
+    } catch (e) { BGMX.loadState[key] = 'error'; BGMX.errors++; return Promise.resolve(null); }
+    BGMX.decoding[key] = pr;
+    return pr;
+  },
+
+  _bgmOnCtx() {
+    // 이미 받아 둔(프리페치) 버퍼를 디코드하고 현재 씬 트랙을 시작한다
+    for (const k of BGM.keys) { if (BGMX.raw[k] && !BGMX.buffers[k]) { try { this._bgmDecode(k); } catch (e) {} } }
+    this._bgmSync();
+  },
+
+  _bgmSync() {
+    const key = BGMX.scene;
+    if (BGMX.mode === 'htmlaudio') { if (BGMX.musicOn) this._bgmStartHtml(key); return; }
+    if (!this.ctx || !this.bgmOut || !BGMX.musicOn) return;      // 사용자 제스처 전 — unlock() 때 시작
+    try { if (this.ctx.state === 'suspended') { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); } } catch (e) {}
+    if (BGMX.buffers[key]) { this._bgmStart(key); return; }
+    this._bgmLoad(key).then((buf) => { if (buf && BGMX.musicOn && BGMX.mode === 'webaudio' && BGMX.scene === key) this._bgmStart(key); });
+  },
+
+  // ---- AudioBufferSourceNode(loop=true) 샘플 단위 갭리스 재생 + 1.2초 크로스페이드
+  _bgmStart(key) {
+    if (!this.ctx || !this.bgmOut || BGMX.mode !== 'webaudio') return false;
+    const buf = BGMX.buffers[key]; if (!buf) return false;
+    if (BGMX.nodes.some((n) => n.key === key && !n.stopping)) { BGMX.current = key; return true; }
+    const ctx = this.ctx, t = ctx.currentTime, X = BGM.crossfade;
+    let node;
+    try {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t);
+      src.connect(g); g.connect(this.bgmOut);
+      src.start(t);
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(1, t + X);
+      node = { key, src, gain: g, loop: true, stopping: false, stopAt: null, startedAt: +t.toFixed(3) };
+      BGMX.nodes.push(node);
+      src.onended = () => {
+        const i = BGMX.nodes.indexOf(node); if (i >= 0) BGMX.nodes.splice(i, 1);
+        if (BGMX.mode === 'webaudio' && BGMX.current === key && !BGMX.nodes.some((n) => n.key === key && !n.stopping)) BGMX.current = null;
+      };
+    } catch (e) { BGMX.errors++; return false; }
+    let prev = null;
+    for (const n of BGMX.nodes) {
+      if (n === node || n.stopping) continue;
+      prev = n.key; n.stopping = true; n.stopAt = +(t + X + 0.05).toFixed(3);
+      try {
+        const cur = Math.max(0.0001, n.gain.gain.value);
+        n.gain.gain.cancelScheduledValues(t);
+        n.gain.gain.setValueAtTime(cur, t);
+        n.gain.gain.linearRampToValueAtTime(0.0001, t + X);
+        n.src.stop(t + X + 0.05);
+      } catch (e) { BGMX.errors++; }
+    }
+    BGMX.current = key; BGMX.switches++; if (prev) BGMX.crossfades++;
+    BGMX.lastSwitch = { from: prev, to: key, at: Date.now(), dur: X };
+    BGMX.started = true;
+    this._bgmApplyOut(0.02);
+    return true;
+  },
+
+  _bgmApplyOut(tc) {
+    const target = BGMX.musicOn ? BGMX.duckTarget : 0;
+    if (BGMX.mode === 'htmlaudio') { this._bgmHtmlVol(); return; }
+    if (!this.ctx || !this.bgmOut) return;
+    const t = this.ctx.currentTime;
+    try { this.bgmOut.gain.cancelScheduledValues(t); this.bgmOut.gain.setTargetAtTime(target, t, tc == null ? 0.10 : tc); } catch (e) { BGMX.errors++; }
+  },
+
+  _bgmStopAll(fade) {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, X = Math.max(0.05, fade == null ? 0.25 : fade);
+    for (const n of BGMX.nodes) {
+      if (n.stopping) continue;
+      n.stopping = true; n.stopAt = +(t + X + 0.03).toFixed(3);
+      try {
+        n.gain.gain.cancelScheduledValues(t);
+        n.gain.gain.setValueAtTime(Math.max(0.0001, n.gain.gain.value), t);
+        n.gain.gain.linearRampToValueAtTime(0.0001, t + X);
+        n.src.stop(t + X + 0.03);
+      } catch (e) { BGMX.errors++; }
+    }
+  },
+
+  // ---- 🎵 음악 토글 (localStorage 저장 · 기본 ON)
+  setMusic(on) {
+    const want = !!on;
+    BGMX.musicOn = want;
+    try { localStorage.setItem(BGM_STORE_KEY, want ? 'on' : 'off'); } catch (e) {}
+    if (want) {
+      if (BGMX.mode === 'htmlaudio') this._bgmStartHtml(BGMX.scene);
+      else this._bgmSync();
+      this._bgmApplyOut(0.08);
+    } else {
+      this._bgmApplyOut(0.06);
+      if (BGMX.mode === 'htmlaudio') this._bgmHtmlStopAll(); else this._bgmStopAll(0.25);
+    }
+    if (this.onBgmChange) { try { this.onBgmChange(BGMX.musicOn); } catch (e) {} }
+    return BGMX.musicOn;
+  },
+  toggleMusic() { return this.setMusic(!BGMX.musicOn); },
+  isMusicOn() { return BGMX.musicOn; },
+
+  // ---- 현재 시간대/우주 모드에 맞는 트랙으로 자동 크로스페이드
+  setBgmScene(key) {
+    if (!BGM.tracks[key]) key = 'day';
+    BGMX.scene = key;
+    if (BGMX.mode === 'htmlaudio') { if (BGMX.musicOn) this._bgmStartHtml(key); return key; }
+    if (this.ctx && BGMX.musicOn) this._bgmSync();
+    else { try { this._bgmLoad(key); } catch (e) {} }
+    return key;
+  },
+
+  // ---- SFX 자동 덕킹: 대기 0.38 · 낙하/점프/재진입 0.22 · 입수 직후 1.2초 0.14 · 결과 0.35
+  setBgmDuck(level, mode) {
+    const lv = clamp(level == null ? BGM.levels.title : level, 0, 1);
+    const md = mode || '';
+    if (Math.abs(lv - BGMX.duckTarget) < 0.003 && md === BGMX.duckMode) return;
+    BGMX.duckTarget = lv; BGMX.duckMode = md; BGMX.duckChanges++;
+    BGMX.duckHistory.push({ level: lv, mode: md, at: Date.now() });
+    if (BGMX.duckHistory.length > 40) BGMX.duckHistory.shift();
+    this._bgmApplyOut(0.10);
+  },
+
+  // ---- HTMLAudioElement(loop) 폴백 — Web Audio 불가/디코드 실패 시에도 BGM 은 이중 안전하게 재생
+  _bgmFallbackStart(key) {
+    BGMX.mode = 'htmlaudio'; BGMX.fallback = true;
+    if (BGMX.musicOn) this._bgmStartHtml(key);
+  },
+  bgmForceFallback() {   // 검증용: Web Audio 노드를 끄고 HTMLAudioElement 경로로 즉시 전환
+    if (this.ctx) this._bgmStopAll(0.05);
+    BGMX.mode = 'htmlaudio'; BGMX.fallback = true; BGMX.current = null;
+    if (BGMX.musicOn) this._bgmStartHtml(BGMX.scene);
+    return BGMX.mode;
+  },
+  bgmUseWebAudio() {     // 검증용: 폴백 해제
+    this._bgmHtmlStopAll(); BGMX.mode = this.ctx ? 'webaudio' : 'none';
+    if (this.ctx && BGMX.musicOn) this._bgmSync();
+    return BGMX.mode;
+  },
+  _bgmStartHtml(key) {
+    if (!BGM.tracks[key]) key = 'day';
+    try {
+      for (const k of Object.keys(BGMX.html)) { if (k !== key) BGMX.html[k].target = 0; }
+      let h = BGMX.html[key];
+      if (!h) {
+        const el = new Audio(BGM_URL(key)); el.loop = true; el.preload = 'auto'; el.volume = 0;
+        h = BGMX.html[key] = { el, cur: 0, target: 1, url: el.src };
+      }
+      h.target = 1; h.el.loop = true;
+      try { const p = h.el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      if (BGMX.htmlCur !== key) BGMX.switches++;
+      BGMX.htmlCur = key; BGMX.current = key; BGMX.started = true;
+      if (!BGMX.htmlTimer) BGMX.htmlTimer = setInterval(() => this._bgmHtmlTick(), 40);
+      this._bgmHtmlTick();
+      return true;
+    } catch (e) { BGMX.errors++; return false; }
+  },
+  _bgmHtmlStopAll() {
+    for (const k of Object.keys(BGMX.html)) { const h = BGMX.html[k]; h.target = 0; h.cur = 0; h.el.volume = 0; try { h.el.pause(); } catch (e) {} }
+    if (BGMX.htmlTimer) { clearInterval(BGMX.htmlTimer); BGMX.htmlTimer = 0; }
+    BGMX.htmlCur = null; if (BGMX.mode === 'htmlaudio') BGMX.current = null;
+  },
+  _bgmHtmlTick() {
+    const X = BGM.crossfade, step = 0.04 / X;
+    let anyTarget = false;
+    for (const k of Object.keys(BGMX.html)) {
+      const h = BGMX.html[k];
+      const tgt = BGMX.musicOn ? h.target : 0;
+      if (h.cur < tgt) h.cur = Math.min(tgt, h.cur + step); else if (h.cur > tgt) h.cur = Math.max(tgt, h.cur - step);
+      const lvl = BGMX.musicOn ? BGMX.duckTarget : 0;
+      try { h.el.volume = clamp(h.cur * lvl, 0, 1); } catch (e) {}
+      if (h.cur <= 0.0001 && h.target <= 0 && !h.el.paused) { try { h.el.pause(); } catch (e) {} }
+      if (h.target > 0) anyTarget = true;
+      if (BGMX.htmlCur === k && h.cur <= 0.0001 && h.target <= 0) BGMX.htmlCur = null;
+    }
+    if (BGMX.htmlCur === null) { if (BGMX.mode === 'htmlaudio') BGMX.current = null; if (!anyTarget && BGMX.htmlTimer) { clearInterval(BGMX.htmlTimer); BGMX.htmlTimer = 0; } }
+  },
+  _bgmHtmlVol() {
+    if (BGMX.mode === 'htmlaudio' && !BGMX.htmlTimer) BGMX.htmlTimer = setInterval(() => this._bgmHtmlTick(), 40);
+  },
+
+  bgmInfo() {
+    const active = [];
+    let playing = false, loop = null;
+    try {
+      for (const n of BGMX.nodes) {
+        const gv = +(n.gain.gain.value).toFixed(4);
+        active.push({ key: n.key, gain: gv, loop: !!n.loop, stopping: !!n.stopping, stopAt: n.stopAt || null, startedAt: n.startedAt });
+        if (!n.stopping) { playing = true; loop = !!n.loop; }
+      }
+    } catch (e) {}
+    const tracks = {};
+    for (const k of BGM.keys) {
+      tracks[k] = {
+        state: BGMX.loadState[k] || 'idle', fetched: !!BGMX.raw[k], bytes: BGMX.rawBytes[k] || 0, decoded: !!BGMX.buffers[k],
+        duration: BGMX.decoded[k] ? BGMX.decoded[k].duration : null, channels: BGMX.decoded[k] ? BGMX.decoded[k].channels : null,
+        sampleRate: BGMX.decoded[k] ? BGMX.decoded[k].sampleRate : null, url: BGM_URL(k)
+      };
+    }
+    let html = null;
+    if (BGMX.mode === 'htmlaudio') {
+      const k = BGMX.htmlCur || Object.keys(BGMX.html).slice(-1)[0];
+      if (k && BGMX.html[k]) { const h = BGMX.html[k]; html = { key: k, src: h.url, loop: !!h.el.loop, paused: !!h.el.paused, volume: +h.el.volume.toFixed(4), cur: +h.cur.toFixed(3), target: h.target }; playing = !h.el.paused; loop = !!h.el.loop; }
+    }
+    let gainOut = 0;
+    try { if (this.bgmOut) gainOut = +this.bgmOut.gain.value.toFixed(4); } catch (e) {}
+    return {
+      version: 'v4.5', mode: BGMX.mode, musicOn: BGMX.musicOn, scene: BGMX.scene,
+      current: BGMX.mode === 'htmlaudio' ? BGMX.htmlCur : BGMX.current,
+      playing, loop: playing ? loop : null, ctxState: this.ctx ? this.ctx.state : 'none',
+      crossfade: BGM.crossfade,
+      crossfading: active.some((x) => x.stopping) || active.filter((x) => !x.stopping && x.gain > 0.001).length > 1,
+      active, switches: BGMX.switches, crossfades: BGMX.crossfades, errors: BGMX.errors, fallback: BGMX.fallback, lastSwitch: BGMX.lastSwitch,
+      duck: { target: +BGMX.duckTarget.toFixed(3), mode: BGMX.duckMode, changes: BGMX.duckChanges, gain: gainOut, levels: BGM.levels, entryDuckSec: BGM.entryDuckSec, history: BGMX.duckHistory.slice(-8) },
+      tracks, html, levels: BGM.levels,
+      ls: (() => { try { return localStorage.getItem(BGM_STORE_KEY); } catch (e) { return null; } })()
+    };
+  },
+
   // ---- 검증/디버그용
   stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, unlockTicks: S.unlockTicks, lastTick: S.lastTick, lastSonic: S.lastSonic, lastRing: S.lastRing, springJumps: S.springJumps, lastSpring: S.lastSpring }; },
   info() {
@@ -813,6 +1135,6 @@ export const AudioEngine = {
       }
     } catch (e) {}
     return { ready: this.ready, ctxState, muted: this.muted, unlocked: this.unlocked, windGain, windFreq, masterGain, muffleFreq,
-      reverb: { hasConv, convolverBuf, irLen, wetGain, dryGain, revSend }, slowK: this._slowK, layers, space, stats: this.stats() };
+      reverb: { hasConv, convolverBuf, irLen, wetGain, dryGain, revSend }, slowK: this._slowK, layers, space, stats: this.stats(), bgm: this.bgmInfo() };
   }
 };

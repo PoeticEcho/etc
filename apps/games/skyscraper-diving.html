@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
+  <!-- v4.5 — 배경음악(BGM) 4종 심리스 무한 루프 탑재(낮·노을·야경·우주 모드 자동 크로스페이드, SFX 자동 덕킹, 🎵 음악 / 🔊 효과음 분리 토글 · localStorage 저장) -->
   <!-- v4.4 — 제자리 점프(스프링보드 반동 타이밍: 2회 펌프 PERFECT +35% / GOOD +15% / MISS +0%) · 낮·노을·야경 시간대 스위치(도시 창문·롯데·부르즈·에펠 황금 투광·여신상 횃불·수영장 수중 조명) · 낙하 중 실시간 입수각 미니 게이지 · 결과 1줄 코칭 -->
   <!-- v4.3-s3 (3단계 P2) — 에펠탑 4개 다리 석조 교각 받침대(지면 y=0.2 정확 안착·접지 오차 0) + 하단 10~57m 4면 X자 철골 격자 + 다리 4개 사선 철골 케이지 · 올림픽 다이빙대 3면 안전 난간 + 뒤쪽 사다리(발판·손잡이, 데크 접지) · 도심 빌딩 64동 배치 SAT 최소 간격 4m·수영장 데크 안전 반경 110m 검증(관통 0·침범 0), 파사드 4면 벽 전용으로 옥상 창문 텍스처 제거 + 방수 루프 슬래브(cityRoof) · 플레이어 타워 기둥을 수영장 바닥(-13.45m)까지 연장 + 수중 풋팅 패드 -->
   <!-- v4.3-s2 (2단계 P1) — 여신상 마감(왼팔 소매-팔 단일 연속 매듭으로 어깨 틈 제거 · 뒷허리 타원 매듭 → 세로 망토 주름·대각선 드레이프 · 얼굴 로프트 변위 조각: 직선 콧대·눈썹 융기·눈두덩·눈알·입술·턱선) · 거리 기반 대기 안개(uHaze) + 물 평면을 수영장 원판으로 축소해 원경 z-fighting 0 · 롯데월드타워 크라운 반투명 유리+V자 개구부·내부 프레임, 곡면 밀착 V 슬릿, 사선 다이아그리드, x 209→300(10m 시야 확보) · 부르즈 할리파 1024² 유리 커튼월 파사드·세트백 파라펫 림·다단 첨탑·점멸 항공장애등 -->
@@ -65,9 +66,9 @@
     .res-crit{color:#94a3b8; font-weight:600; font-size:9.5px; letter-spacing:-.1px;}
     .tip b{color:#fdba74; font-weight:800;}
 
-    /* ---------- v3.0 사운드 버튼 ---------- */
-    .sound-btn.on{color:#4ade80; border-color:#2f6f4f;}
-    .sound-btn.off{color:#f87171; border-color:#7f3a3a; background:rgba(60,24,28,.9);}
+    /* ---------- v3.0 사운드 버튼 (v4.5: 🔊 효과음 · 🎵 음악 분리) ---------- */
+    .sound-btn.on,.bgm-btn.on{color:#4ade80; border-color:#2f6f4f;}
+    .sound-btn.off,.bgm-btn.off{color:#f87171; border-color:#7f3a3a; background:rgba(60,24,28,.9);}
 
     /* ---------- v3.0 구름 통과 미스트 오버레이 ---------- */
     #cloudOverlay{position:absolute; inset:0; z-index:6; pointer-events:none; opacity:0;
@@ -390,8 +391,11 @@
       .showcase-nav-btn{padding:6px 7px; top:9px; left:8px;}
       .showcase-nav-btn span{display:none;}
       .pill-btn{padding:4px 7px; font-size:10.5px;}
+      .hdr-btns{gap:4px;}
       #btn-sound #sound-text{display:none;}
       #btn-sound{padding:4px 6px;}
+      #btn-bgm #bgm-text{display:none;}
+      #btn-bgm{padding:4px 6px;}
       #stage{flex-direction:column; gap:6px;}
       .canvas-container{flex:1 1 auto; min-height:0; border-radius:14px;}
       #sidebar{width:100%; flex:0 0 auto; height:auto; max-height:46%;}
@@ -461,8 +465,13 @@
       .space-hint{display:flex;}
       .glass-panel{gap:7px; padding:10px 12px;}
     }
-    @media (max-width: 340px){
+    @media (max-width: 390px){
+      header{gap:5px;}
+      h1{font-size:13.5px;}
       .pill-btn{padding:4px 6px; font-size:10px;}
+    }
+    @media (max-width: 340px){
+      .pill-btn{padding:4px 5px; font-size:9.5px;}
     }
   </style>
 </head>
@@ -471,7 +480,8 @@
   <header>
     <h1 class="title-font">🏙️ 스카이스크래퍼 다이빙</h1>
     <div class="hdr-btns">
-      <button id="btn-sound" class="pill-btn sound-btn" type="button" aria-pressed="true" aria-label="효과음 끄기"><span id="sound-ic">🔊</span> <span id="sound-text">소리 켜짐</span></button>
+      <button id="btn-sound" class="pill-btn sound-btn on" type="button" aria-pressed="true" aria-label="효과음 끄기" title="효과음 켜짐 — 누르면 끄기"><span id="sound-ic">🔊</span> <span id="sound-text">효과음</span></button>
+      <button id="btn-bgm" class="pill-btn bgm-btn on" type="button" aria-pressed="true" aria-label="배경음악 끄기" title="배경음악 켜짐 — 누르면 끄기"><span id="bgm-ic">🎵</span> <span id="bgm-text">음악</span></button>
       <button id="btn-cam-toggle" class="pill-btn" type="button"><span>🎥</span> <span id="cam-text">자동 카메라</span></button>
       <button id="btn-slow-toggle" class="pill-btn on slow-on" type="button" aria-pressed="true"><span>🐢</span> <span id="slow-text">저속모드</span></button>
     </div>
@@ -676,6 +686,7 @@
           🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)<br>
           🏄 <b>제자리 점프</b>: DIVE! 후 보드가 튕기는 골드 존을 탭! 2회 PERFECT면 도약 높이 +35%<br>
           🌙 <b>낮/노을/야경</b>: 우상단 시간대 칩으로 밤 도시·랜드마크 야간 조명을 켜 보세요<br>
+          🎵 <b>배경음악 4종</b>: 낮·노을·야경·우주 모드에 맞춰 심리스 무한 루프로 흘러요 — 헤더 🎵 음악 버튼으로 ON/OFF<br>
           🚀 <b>히든 우주 모드</b>: 슬라이더를 850m 끝까지 올린 채 3초만 꾹 버티면 열려요!
         </div>
       </div>
