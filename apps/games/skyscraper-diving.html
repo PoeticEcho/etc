@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
+  <!-- v4.7 — 좌우 스와이프 최적화(pointermove 목표만 기록·DOM 0 · rAF 게이지 임계값 0.005 + transform GPU 합성 · physics 1-exp(-k·dt) 부드러운 추종 · 리본 링버퍼 재사용 GC 0 · wrapper touch-action:none) · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우(✨ 0.1초 세이프 ON/발동 배지) -->
   <!-- v4.6 — 제자리 점프 터치 버그 수정(Pointer Events 단일 경로·화면 어디를 탭해도 판정·220ms 입력 가드) · 펌프당 최대 10회 왕복(11.5초) · 좌우 스와이프로 팔 벌리기/모으기(관성모멘트 I ×1.0→×2.6 · L = I·ω) + 팔 미니 바 -->
   <!-- v4.5 — 배경음악(BGM) 4종 심리스 무한 루프 탑재(낮·노을·야경·우주 모드 자동 크로스페이드, SFX 자동 덕킹, 🎵 음악 / 🔊 효과음 분리 토글 · localStorage 저장) -->
   <!-- v4.4 — 제자리 점프(스프링보드 반동 타이밍: 2회 펌프 PERFECT +35% / GOOD +15% / MISS +0%) · 낮·노을·야경 시간대 스위치(도시 창문·롯데·부르즈·에펠 황금 투광·여신상 횃불·수영장 수중 조명) · 낙하 중 실시간 입수각 미니 게이지 · 결과 1줄 코칭 -->
@@ -85,6 +86,7 @@
       flex:1 1 auto; min-width:0; position:relative; border-radius:16px; overflow:hidden;
       background:linear-gradient(180deg,#020617 0%,#0f172a 20%,#1e3a8a 50%,#38bdf8 80%,#0ea5e9 100%);
       box-shadow:inset 0 0 50px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
+      touch-action:none; -webkit-user-select:none; user-select:none; overscroll-behavior:contain;
     }
     #gameCanvas{position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; outline:none;}
 
@@ -257,17 +259,27 @@
     .ag-arm-top{display:flex; align-items:center; justify-content:space-between; gap:2px; font-size:8.5px; font-weight:800; color:#9fc6f2; line-height:1.1; white-space:nowrap; letter-spacing:.01em;}
     .ag-arm-top b{font-size:9.5px; font-weight:900; color:#7dd3fc;}
     .ag-arm-track{position:relative; height:6px; margin:3px 1px 2px; border-radius:999px; background:linear-gradient(90deg,#1d4ed8 0%,#0b1732 50%,#9a3412 100%); box-shadow:inset 0 0 0 1px rgba(150,200,255,.25);}
-    .ag-arm-fill{position:absolute; left:0; top:0; bottom:0; width:0%; border-radius:999px; background:linear-gradient(90deg,#38bdf8,#fb923c); opacity:.9; transition:width .06s linear;}
-    .ag-arm-knob{position:absolute; top:-2px; left:0%; width:3px; height:10px; margin-left:-1.5px; border-radius:2px; background:#fff; box-shadow:0 0 5px #fff, 0 0 8px rgba(125,211,252,.9);}
+    /* v4.7: width/left(레이아웃) → transform GPU 합성 (scaleX·translateX) */
+    .ag-arm-fill{position:absolute; left:0; top:0; bottom:0; width:100%; border-radius:999px; background:linear-gradient(90deg,#38bdf8,#fb923c); opacity:.9; transform-origin:left center; transform:scaleX(0); transition:transform .06s linear; will-change:transform;}
+    .ag-arm-knob{position:absolute; top:-2px; left:0; width:3px; height:10px; margin-left:-1.5px; border-radius:2px; background:#fff; box-shadow:0 0 5px #fff, 0 0 8px rgba(125,211,252,.9); transform:translateX(0); transition:transform .06s linear; will-change:transform;}
     .ag-arm-ends{display:flex; justify-content:space-between; font-size:8px; font-weight:800; color:#94a3b8; line-height:1.05; white-space:nowrap;}
     .ag-arm.spread .ag-arm-top b{color:#fdba74;}
     .ag-arm.spread .ag-arm-ends span:last-child{color:#fdba74;}
 
+    /* ---------- v4.7 0.1초 세이프 배지 (2×PERFECT 보상) ---------- */
+    .grace-badge{margin-top:4px; padding:2px 4px 1px; border-radius:999px; font-size:9px; font-weight:900; line-height:1.2; letter-spacing:-.02em; white-space:nowrap;
+      color:#422006; background:linear-gradient(180deg,#fde68a,#fbbf24); border:1px solid #fff7cf; box-shadow:0 0 9px rgba(251,191,36,.75); animation:gracePulse 1.4s ease-in-out infinite alternate;}
+    @keyframes gracePulse{from{box-shadow:0 0 5px rgba(251,191,36,.55);} to{box-shadow:0 0 12px rgba(253,224,71,.95);}}
+    .grace-toast{position:absolute; left:50%; top:74px; transform:translateX(-50%) scale(.8); z-index:35; pointer-events:none; opacity:0; white-space:nowrap;
+      padding:4px 14px 3px; border-radius:999px; font-family:'Jua','Noto Sans KR',sans-serif; font-size:clamp(14px, 2.2vw, 20px); font-weight:900; color:#422006;
+      background:linear-gradient(180deg,#fef3c7,#fbbf24); border:1.5px solid #fffbeb; box-shadow:0 6px 18px rgba(0,0,0,.35), 0 0 18px rgba(253,224,71,.8);}
+    .grace-toast.show{opacity:1;}
     /* ---------- v4.4 결과 1줄 코칭 ---------- */
     .res-coach-row{display:flex; align-items:center; gap:5px; margin-top:6px; padding:4px 8px; border-radius:9px; background:#eef4ff; color:#1e3a8a; font-size:11.5px; font-weight:800; line-height:1.3;}
     .res-coach-row .rc-ic{flex:0 0 auto; font-size:12px; line-height:1;}
     .rc-txt{flex:1 1 auto; min-width:0;}
     .rc-spring{flex:0 0 auto; padding:1px 6px 0; border-radius:999px; background:#fef3c7; color:#92400e; font-size:10px; font-weight:900; white-space:nowrap;}
+    .res-grace{margin-top:5px; padding:3px 8px 2px; border-radius:9px; text-align:center; font-size:11px; font-weight:900; line-height:1.3; color:#422006; background:linear-gradient(90deg,#fef3c7,#fde68a); border:1px solid #fbbf24; box-shadow:0 0 10px rgba(251,191,36,.45);}
 
     /* ---------- 액션 버튼(꾹 눌러서 회전) ---------- */
     #action-btn-area{position:absolute; left:0; bottom:0; width:100%; height:33%; z-index:20; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; padding-bottom:26px; cursor:pointer; touch-action:none;
@@ -458,6 +470,9 @@
       .ag-val b{font-size:16px;} .ag-val span{font-size:9px;} .ag-kick{font-size:7.5px; left:5px; top:5px;}
       .res-coach-row{font-size:10px; padding:3px 6px; margin-top:4px; gap:4px;}
       .rc-spring{font-size:8.5px; padding:1px 5px 0;}
+      .res-grace{font-size:9.5px; padding:2px 6px 1px; margin-top:4px;}
+      .grace-toast{top:20%; font-size:14px; padding:4px 10px 3px;}
+      .grace-badge{font-size:8.5px; padding:2px 3px 1px;}
       #btn-restart-overlay{right:88px; top:8px; padding:6px 10px; font-size:11px;}
       #hud{top:8px; left:8px;}
       .hud-card{padding:6px 9px; font-size:10px;}
@@ -576,12 +591,16 @@
         </svg>
         <div class="ag-val"><b id="agDeg">0°</b><span id="agLbl">수직!</span></div>
         <!-- v4.6 팔 벌리기 미니 바: 좌우 스와이프로 팔을 벌리면(오른쪽) I↑·느려짐, 모으면(왼쪽) I↓·빨라짐 -->
+        <div id="graceBadge" class="grace-badge hidden" aria-hidden="true">✨ 0.1초 세이프 ON</div>
         <div id="armBar" class="ag-arm" data-spread="0">
           <div class="ag-arm-top"><span>팔 ◀▶</span><b id="agArmI">I ×1.0</b></div>
-          <div class="ag-arm-track"><div id="agArmFill" class="ag-arm-fill"></div><div id="agArmKnob" class="ag-arm-knob"></div></div>
+          <div id="agArmTrack" class="ag-arm-track"><div id="agArmFill" class="ag-arm-fill"></div><div id="agArmKnob" class="ag-arm-knob"></div></div>
           <div class="ag-arm-ends"><span>모음</span><span>벌림</span></div>
         </div>
       </div>
+
+      <!-- v4.7 도약 순간 0.1초 세이프 토스트 -->
+      <div id="graceToast" class="grace-toast" aria-live="polite">✨ 0.1초 세이프 ON — 퍼펙트 2회 보상!</div>
 
       <!-- 결과 패널 (v2.2 · 하단 컴팩트 카드) -->
       <div id="scorePanel" class="hidden">
@@ -595,6 +614,7 @@
           <div id="resBadge" class="res-badge">😄</div>
         </div>
         <div id="resCoachRow" class="res-coach-row"><span class="rc-ic">💡</span><span id="resCoach" class="rc-txt"></span><span id="resSpring" class="rc-spring hidden"></span></div>
+        <div id="resGrace" class="res-grace hidden">✨ 0.1초 세이프 발동! (0° → 0°)</div>
         <div class="res-bottom">
           <div class="res-stats">
             <div>입수각 오차: <b id="res-angle">0°</b> <span class="res-crit">· 머리부터 수직=0°</span></div>
@@ -708,7 +728,7 @@
           <strong>💡 플레이 팁</strong>
           꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!<br>
           🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)<br>
-          🏄 <b>제자리 점프</b>: DIVE! 후 바늘이 골드 존을 지날 때 화면(어디든·DIVE 버튼도)을 탭! 펌프마다 최대 10회 왕복, 2회 PERFECT면 도약 높이 +35%<br>
+          🏄 <b>제자리 점프</b>: DIVE! 후 바늘이 골드 존을 지날 때 화면(어디든·DIVE 버튼도)을 탭! 펌프마다 최대 10회 왕복, 2회 PERFECT면 도약 높이 +35% · ✨ <b>2×PERFECT: 입수 직전 0.1초 세이프</b><br>
           🙌 <b>팔 벌리기</b>: 낙하 중 좌우 스와이프 — 오른쪽으로 쓸면 팔을 벌려 회전 감속(I ×2.6), 왼쪽으로 쓰면 몸에 붙여 가속 (각운동량 보존 L = I·ω)<br>
           🌙 <b>낮/노을/야경</b>: 우상단 시간대 칩으로 밤 도시·랜드마크 야간 조명을 켜 보세요<br>
           🎵 <b>배경음악 4종</b>: 낮·노을·야경·우주 모드에 맞춰 심리스 무한 루프로 흘러요 — 헤더 🎵 음악 버튼으로 ON/OFF<br>

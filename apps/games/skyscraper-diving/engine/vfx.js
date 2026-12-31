@@ -395,8 +395,11 @@ export function buildAirCut() {
   rmesh.frustumCulled = false; rmesh.renderOrder = 9; rmesh.visible = false;
   g.add(rmesh);
   AIR.ribGeo = rgeo; AIR.ribPos = rpos; AIR.ribAlpha = ralpha; AIR.ribMat = rmat; AIR.ribMesh = rmesh;
+  // v4.7: 리본 점을 매 프레임 객체({x,y,z,t})로 새로 만들지 않고 고정 Float32Array 링버퍼를 재사용 (GC 0)
   AIR.ribs = [];
-  for (let i = 0; i < RIB; i++) AIR.ribs.push({ pts: [] });
+  for (let i = 0; i < RIB; i++) AIR.ribs.push({ x: new Float32Array(PTS), y: new Float32Array(PTS), z: new Float32Array(PTS), t: new Float32Array(PTS), n: 0 });
+  AIR.ribAlloc = 0;          // 빌드 이후 동적 할당 횟수(0 유지 확인용)
+  AIR.ribMaxN = 0;
   AIR.anchors = [];   // main.js/diver가 아닌 S.diver.parts에서 매 프레임 직접 조회
 
   AIR.built = true;
@@ -404,8 +407,9 @@ export function buildAirCut() {
 
 export function resetAirCut() {
   if (!AIR.built) return;
-  for (const rb of AIR.ribs) rb.pts.length = 0;
+  for (const rb of AIR.ribs) rb.n = 0;
   AIR.speedK = 0; AIR.cloudK = 0; AIR.opacity = 0; AIR.ribStrength = 0; AIR.turb = 0;
+  AIR._ovOp = 0;
   if (AIR.overlay) AIR.overlay.style.opacity = '0';
   if (AIR.lines) AIR.lines.visible = false;
   if (AIR.ribMesh) AIR.ribMesh.visible = false;
@@ -451,7 +455,9 @@ export function updateAirCut(dt) {
 
   if (AIR.overlay) {
     const o = st === 'diving' ? clamp(Math.pow(AIR.cloudK, 1.5) * 0.58, 0, 1) : 0;
-    AIR.overlay.style.opacity = o.toFixed(3);
+    // v4.7: 매 프레임 DOM 쓰기 방지 — 변화 0.005 이상(또는 0/ON 전환)일 때만
+    const prev = AIR._ovOp || 0;
+    if (Math.abs(o - prev) >= 0.005 || (o === 0 && prev !== 0)) { AIR.overlay.style.opacity = o.toFixed(3); AIR._ovOp = o; }
   }
 
   const plasmaK = (S.space && S.space.plasmaK) ? S.space.plasmaK : 0;
@@ -505,41 +511,42 @@ export function updateAirCut(dt) {
       const rb = AIR.ribs[i];
       // 현재 앵커 위치
       let ok = getAnchorWorld(pr, i, _vA);
-      const pts = rb.pts;
-      if (!ok) { pts.length = 0; }
+      let n = rb.n;
+      if (!ok) { n = 0; }
+      else if (n === 0) { rb.x[0] = _vA.x; rb.y[0] = _vA.y; rb.z[0] = _vA.z; rb.t[0] = tNow; n = 1; }
       else {
-        // 앵커가 움직였을 때만 점 추가
-        if (pts.length === 0) pts.push({ x: _vA.x, y: _vA.y, z: _vA.z, t: tNow });
-        else {
-          const last = pts[0];
-          const d2 = (_vA.x - last.x) * (_vA.x - last.x) + (_vA.y - last.y) * (_vA.y - last.y) + (_vA.z - last.z) * (_vA.z - last.z);
-          if (d2 > 0.0009) pts.unshift({ x: _vA.x, y: _vA.y, z: _vA.z, t: tNow });
-          else { last.x = _vA.x; last.y = _vA.y; last.z = _vA.z; last.t = tNow; }
-        }
-        // 오래된 점 제거 / 최대 개수 제한
-        while (pts.length > PTS) pts.pop();
-        while (pts.length > 2 && (tNow - pts[pts.length - 1].t) > AIR.RIB_LIFE) pts.pop();
+        // 앵커가 움직였을 때만 점 추가 (고정 버퍼 안에서 뒤로 밀고 맨 앞에 삽입 — 새 객체 없음)
+        const d2 = (_vA.x - rb.x[0]) * (_vA.x - rb.x[0]) + (_vA.y - rb.y[0]) * (_vA.y - rb.y[0]) + (_vA.z - rb.z[0]) * (_vA.z - rb.z[0]);
+        if (d2 > 0.0009) {
+          if (n < PTS) n++;
+          for (let j = n - 1; j > 0; j--) { rb.x[j] = rb.x[j - 1]; rb.y[j] = rb.y[j - 1]; rb.z[j] = rb.z[j - 1]; rb.t[j] = rb.t[j - 1]; }
+          rb.x[0] = _vA.x; rb.y[0] = _vA.y; rb.z[0] = _vA.z; rb.t[0] = tNow;
+        } else { rb.x[0] = _vA.x; rb.y[0] = _vA.y; rb.z[0] = _vA.z; rb.t[0] = tNow; }
       }
-      const n = pts.length;
+      // 오래된 점 제거 / 최대 개수 제한
+      while (n > 2 && (tNow - rb.t[n - 1]) > AIR.RIB_LIFE) n--;
+      rb.n = n;
+      if (n > AIR.ribMaxN) AIR.ribMaxN = n;
       // 리본 정점 기록
       for (let k = 0; k < PTS; k++) {
         const vidx = (i * PTS + k) * 2;
         if (k < n && n >= 2) {
-          const p = pts[k];
-          const pa = pts[Math.max(0, k - 1)], pb = pts[Math.min(n - 1, k + 1)];
-          let tx = pb.x - pa.x, ty = pb.y - pa.y, tz = pb.z - pa.z;
-          let vx = camera.position.x - p.x, vy = camera.position.y - p.y, vz = camera.position.z - p.z;
-          let sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx;
-          const sl = Math.hypot(sx, sy, sz) || 1; sx /= sl; sy /= sl; sz /= sl;
-          const age = clamp(1 - (tNow - p.t) / AIR.RIB_LIFE, 0, 1);   // 1=방금, 0=사라짐
+          // v4.7: 점 객체를 만들지 않고 Float32Array 에서 직접 읽는다 (프레임당 할당 0)
+          const px0 = rb.x[k], py0 = rb.y[k], pz0 = rb.z[k], pt0 = rb.t[k];
+          const ka = k > 0 ? k - 1 : k, kb = k + 1 < n ? k + 1 : k;
+          const tax = rb.x[kb] - rb.x[ka], tay = rb.y[kb] - rb.y[ka], taz = rb.z[kb] - rb.z[ka];
+          const vx = camera.position.x - px0, vy = camera.position.y - py0, vz = camera.position.z - pz0;
+          let nx = tay * vz - taz * vy, ny = taz * vx - tax * vz, nz = tax * vy - tay * vx;
+          const sl = Math.hypot(nx, ny, nz) || 1; nx /= sl; ny /= sl; nz /= sl;
+          const age = clamp(1 - (tNow - pt0) / AIR.RIB_LIFE, 0, 1);   // 1=방금, 0=사라짐
           const ageK = Math.pow(age, 1.25);
           // 위로 휘감기며 흩어지는 흔들림(사인 웨이브)
           const wob = Math.sin(tNow * 16 + k * 0.8 + i * 1.7) * 0.03 * (1 - age) * (0.5 + speedK);
           // v4.6: 팔을 벌리면(armSpread→1) 손끝 슬립스트림 리본도 따라 넓어진다
           const armK = 1 + 0.75 * clamp((game.diver && game.diver.armSpread) || 0, 0, 1);
           const width = (0.022 + 0.085 * speedK) * (0.35 + 0.95 * (1 - age)) * (k === 0 ? 0.35 : 1) * armK;
-          const px = p.x + sx * width, py = p.y + sy * width + wob, pz = p.z + sz * width;
-          const qx = p.x - sx * width, qy = p.y - sy * width + wob, qz = p.z - sz * width;
+          const px = px0 + nx * width, py = py0 + ny * width + wob, pz = pz0 + nz * width;
+          const qx = px0 - nx * width, qy = py0 - ny * width + wob, qz = pz0 - nz * width;
           const o = vidx * 3;
           AIR.ribPos[o] = px; AIR.ribPos[o + 1] = py; AIR.ribPos[o + 2] = pz;
           AIR.ribPos[o + 3] = qx; AIR.ribPos[o + 4] = qy; AIR.ribPos[o + 5] = qz;
@@ -548,7 +555,7 @@ export function updateAirCut(dt) {
         } else {
           // 빈 정점 → 앵커 위치에 무알파로 붙여 둠 (NaN 방지)
           const o = vidx * 3;
-          const ax = n ? pts[n - 1].x : 0, ay = n ? pts[n - 1].y : 0, az = n ? pts[n - 1].z : 0;
+          const ax = n ? rb.x[n - 1] : 0, ay = n ? rb.y[n - 1] : 0, az = n ? rb.z[n - 1] : 0;
           AIR.ribPos[o] = ax; AIR.ribPos[o + 1] = ay; AIR.ribPos[o + 2] = az;
           AIR.ribPos[o + 3] = ax; AIR.ribPos[o + 4] = ay; AIR.ribPos[o + 5] = az;
           AIR.ribAlpha[vidx] = 0; AIR.ribAlpha[vidx + 1] = 0;
@@ -559,7 +566,7 @@ export function updateAirCut(dt) {
     AIR.ribGeo.attributes.aAlpha.needsUpdate = true;
   } else if (AIR.ribMesh) {
     AIR.ribMesh.visible = false;
-    if (D) for (const rb of AIR.ribs) rb.pts.length = 0;
+    if (D) for (const rb of AIR.ribs) rb.n = 0;
   }
   AIR.active = AIR.lines.visible || (AIR.ribMesh && AIR.ribMesh.visible);
 }
@@ -569,6 +576,7 @@ export function airState() {
     built: AIR.built, speedK: +AIR.speedK.toFixed(3), cloudK: +AIR.cloudK.toFixed(3), opacity: +AIR.opacity.toFixed(3),
     ribStrength: +AIR.ribStrength.toFixed(3), turb: +AIR.turb.toFixed(3),
     linesVisible: !!(AIR.lines && AIR.lines.visible), ribbonsVisible: !!(AIR.ribMesh && AIR.ribMesh.visible),
-    lineCount: AIR.N, ribbonCount: AIR.RIB, overlayOpacity: AIR.overlay ? +(parseFloat(AIR.overlay.style.opacity) || 0).toFixed(3) : null
+    lineCount: AIR.N, ribbonCount: AIR.RIB, overlayOpacity: AIR.overlay ? +(parseFloat(AIR.overlay.style.opacity) || 0).toFixed(3) : null,
+    ribAlloc: AIR.ribAlloc || 0, ribMaxN: AIR.ribMaxN || 0, ribCap: AIR.RIB_PTS
   };
 }

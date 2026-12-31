@@ -13,6 +13,12 @@ import { game, pxToWX, diverVisY } from './physics.js';
 // ---- 표정 캔버스 (실시간 표정 텍스처)
 export const FACE = { cv: null, ctx: null, tex: null, mood: '', belly: false, flop: null, charred: false, drawn: false };
 
+// v4.7: 낙하(스와이프) 중 프레임마다 새 배열을 만들지 않도록 상수로 재사용 (GC 0)
+const CURL_DIVE = [0.028, 0.05, 0.065];
+const CURL_SPRING = [0.18, 0.22, 0.18];
+const CURL_READY = [0.16, 0.20, 0.16];
+const FINGER_FM = [0.95, 1.0, 1.06, 1.14];
+
 export function getFaceCanvas() {
   if (FACE.cv) return FACE;
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;
@@ -487,7 +493,7 @@ export function poseDiver(dt) {
     waistT = lerp(0.03, 0.28, tk);
     headT = lerp(-0.14, 0.05, tk);
     // 기본 LAYOUT/PIKE/TUCK: 손가락을 가지런히 모으고 곧게 뻗은 다이빙 기본형 — 팔을 벌리면 손가락도 활짝
-    cL = cR = [0.028, 0.05, 0.065]; spL = spR = lerp(0.006, 0.11, sp2); thL = thR = lerp(0.34, 0.10, sp2);
+    cL = cR = CURL_DIVE; spL = spR = lerp(0.006, 0.11, sp2); thL = thR = lerp(0.34, 0.10, sp2);
   } else if (st === 'finished') {
     const w1 = Math.sin(t * 2.1), w2 = Math.sin(t * 2.1 + 1.9);
     if (mood === 'happy') {
@@ -538,12 +544,12 @@ export function poseDiver(dt) {
     bL = bR = 0.18 + 0.22 * load;
     aL = aR = 0.26 + 0.18 * load;
     waistT = 0.03 + 0.26 * load; headT = -0.08 + 0.14 * load;
-    cL = cR = [0.18, 0.22, 0.18]; spL = spR = 0.035; thL = thR = 0.40;
+    cL = cR = CURL_SPRING; spL = spR = 0.035; thL = thR = 0.40;
   } else {
     eL = eR = 0.13 + Math.sin(t * 1.6) * 0.025; bL = bR = 0.15; aL = aR = 0.11;
     waistT = 0.0; headT = 0.0; hip = 0.03; knee = 0.05; ankle = -0.03;
     // 대기: 편안하게 살짝 굽힌 손
-    cL = cR = [0.16, 0.20, 0.16]; spL = spR = 0.03; thL = thR = 0.42;
+    cL = cR = CURL_READY; spL = spR = 0.03; thL = thR = 0.42;
   }
   const k = 1 - Math.exp(-13 * dt);
   const cur = D.parts.cur;
@@ -569,7 +575,7 @@ export function poseDiver(dt) {
     arm.thumb.joints[0].rotation.z = L(hn + 'ta', curl[1] * 0.90);
     for (let f = 0; f < arm.fingers.length; f++) {
       const dg = arm.fingers[f];
-      const fm = [0.95, 1.0, 1.06, 1.14][f];     // 소지일수록 살짝 더 말림
+      const fm = FINGER_FM[f];     // 소지일수록 살짝 더 말림
       dg.base.rotation.x = -Math.sign(dg.zRel) * arm.side * dg.spreadK * sp;
       dg.base.rotation.z = L(hn + 'f' + f + 'a', curl[0] * fm);
       dg.joints[0].rotation.z = L(hn + 'f' + f + 'b', curl[1] * fm);

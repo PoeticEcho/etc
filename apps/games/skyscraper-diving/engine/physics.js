@@ -1,10 +1,11 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.0 — physics.js
+   스카이스크래퍼 다이빙 v4.7 — physics.js
    낙하·회전(꾹 누름/떼기/탭탭)·수중 감속·부상 상태 머신·점수·등급·입수 슬로우모션
    + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
    + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
+   + v4.7: 팔 벌림 목표(armTarget) 부드러운 추종(1-exp(-k·rawDt)) · '0.1초 봐주는 룰' 세이프 윈도우(2×PERFECT 보상)
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 import { updateRecords, recordsText } from './records.js';
 
@@ -16,7 +17,9 @@ export let game = {
   cameraMode: 'auto',
   spaceMode: false,             // v4.0 히든 우주 모드
   // v4.4 제자리 점프(스프링보드 반동 타이밍) 상태
-  spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 },
+  spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0, perfects: 0 },
+  // v4.7 '0.1초 봐주는 룰' — 제자리 점프 2×PERFECT 보상 세이프 윈도우
+  grace: { active: false, saved: false, windowSec: GRACE.windowSec, windowUnits: GRACE.windowUnits, rawErrDeg: null, savedErrDeg: null, rawScore: null, savedScore: null, samples: 0, bestLagSec: null },
   space: { heat: 0, maxMach: 0, sonicDone: false, charred: false, steam: null, spins: 0 },
   rings: { list: [], combo: 0, best: 0, bonus: 0, passed: 0, total: 0 },
 
@@ -33,6 +36,8 @@ export let game = {
     maxDepth: 0, // 최대 수심 기록용
     spinDir: 1, holdT: 0, wasTouch: false, tapPulse: 0, taps: 0, spinTotal: 0,
     armSpread: 0, // v4.6: 0=양팔 몸에 딱 붙인 유선형(I ×1.0) ↔ 1=양팔 수평 대자(I ×2.6) — L = I·ω
+    armTarget: 0, // v4.7: 스와이프가 기록하는 목표값 (pointermove 는 이것만 쓴다 — DOM 0)
+    armFollow: false, // v4.7: setArmTarget 이 켜면 physics 가 armSpread 를 부드럽게 추종
     yaw: 0        // 수면 부상 후 카메라 정면 응시용
   },
 
@@ -108,10 +113,14 @@ export function resetGame(fullReset = true) {
   game.diver.maxDepth = 0;
   game.diver.spinDir = 1; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0; game.diver.spinTotal = 0;
   game.diver.armSpread = 0;
+  game.diver.armTarget = 0; game.diver.armFollow = false;
   game.diver.yaw = 0;
   game.diveClock = 0;
   // v4.4 제자리 점프 상태 초기화
-  Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 });
+  Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0, perfects: 0 });
+  // v4.7 0.1초 세이프 초기화
+  graceReset();
+  Object.assign(game.grace, { active: false, saved: false, rawErrDeg: null, savedErrDeg: null, rawScore: null, savedScore: null, samples: 0, bestLagSec: null });
   // v4.0 우주 상태·링 초기화
   game.space.heat = 0; game.space.maxMach = 0; game.space.sonicDone = false; game.space.charred = false; game.space.steam = null; game.space.spins = 0;
   game.rings.combo = 0; game.rings.best = 0; game.rings.bonus = 0; game.rings.passed = 0; game.rings.total = 0;
@@ -153,6 +162,9 @@ export function startDive(opts) {
   sp.active = true; sp.skipped = false; sp.stage = 0; sp.t = 0; sp.needle = 0; sp.roundTrip = 1; sp.guardBlocked = 0; sp.grades = [];
   sp.bonus = 0; sp.grade = 'miss'; sp.launched = false; sp.done = false; sp.dip = 0; sp.kick = 0;
   sp.lastGrade = null; sp.lastGradeLife = 0; sp.lastBonus = 0; sp.ringShown = 0;
+  sp.perfects = 0;
+  graceReset();
+  game.grace.active = false; game.grace.saved = false;
   game.state = 'spring';
   if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
   if (HOOKS.audioSpringStart) { try { HOOKS.audioSpringStart(sp.stage); } catch (e) {} }
@@ -174,6 +186,7 @@ export function springTap(forceGrade) {
 function resolveSpringStage(grade) {
   const sp = game.spring;
   sp.grades.push(grade);
+  if (grade === 'perfect') sp.perfects = (sp.perfects || 0) + 1;
   sp.lastGrade = grade; sp.lastGradeLife = 0.9;
   sp.kick = grade === 'perfect' ? 1 : (grade === 'good' ? 0.55 : 0);
   if (HOOKS.audioSpringHit) { try { HOOKS.audioSpringHit(grade, sp.stage); } catch (e) {} }
@@ -197,6 +210,14 @@ function beginLaunch(bonus, grade, skipped) {
   game.state = 'diving';
   if (HOOKS.onState) { try { HOOKS.onState(game.state); } catch (e) {} }
   game.diveClock = 0;
+
+  // v4.7 '0.1초 봐주는 룰': 제자리 점프 2회 모두 PERFECT(+35%) 로 출발하면 0.10초 세이프 윈도우 획득
+  //  · __sky.dive() 디버그 경로(skipped) · GOOD 이하(+15%/+0%) 는 발동하지 않는다
+  const perfects = skipped ? 0 : (sp.perfects || 0);
+  const graceOn = !skipped && grade === 'perfect' && (perfects >= SPRING.stages || (bonus || 0) >= SPRING.bonus.perfect - 1e-9);
+  graceReset();
+  Object.assign(game.grace, { active: graceOn, saved: false, rawErrDeg: null, savedErrDeg: null, rawScore: null, savedScore: null, samples: 0, bestLagSec: null });
+  if (graceOn && HOOKS.domGraceOn) { try { HOOKS.domGraceOn(); } catch (e) {} }
 
   UI.sidebar.classList.add('away');
   setTimeout(() => { if (game.state !== 'ready') UI.sidebar.style.display = 'none'; }, 300);
@@ -230,7 +251,7 @@ function beginLaunch(bonus, grade, skipped) {
   game.diver.angularMom = P.moiLayout * (initialSpinForce * spinDir);
   game.diver.angle = -Math.PI / 8 * game.diver.direction;
   game.diver.spinDir = spinDir; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0;
-  game.diver.armSpread = 0;
+  game.diver.armSpread = 0; game.diver.armTarget = 0; game.diver.armFollow = false;
 
   if (HOOKS.audioDiveStart) HOOKS.audioDiveStart();
   if (HOOKS.audioSpringLaunch) { try { HOOKS.audioSpringLaunch(grade, bonus); } catch (e) {} }
@@ -244,12 +265,59 @@ export function springInfo() {
     roundTrip: sp.roundTrip || 1, roundTrips: SPRING.roundTrips, roundDur: SPRING.roundDur, guard: SPRING.guard, guardBlocked: sp.guardBlocked || 0,
     needle: +sp.needle.toFixed(4), grades: sp.grades.slice(), bonus: sp.bonus, grade: sp.grade, launched: !!sp.launched, skipped: !!sp.skipped,
     center: SPRING.center, perfect: SPRING.perfect, good: SPRING.good, dip: +sp.dip.toFixed(3), kick: +sp.kick.toFixed(3),
-    lastGrade: sp.lastGrade, lastGradeLife: +sp.lastGradeLife.toFixed(2), lastBonus: sp.lastBonus
+    lastGrade: sp.lastGrade, lastGradeLife: +sp.lastGradeLife.toFixed(2), lastBonus: sp.lastBonus,
+    perfects: sp.perfects || 0, graceActive: !!game.grace.active
   };
 }
 
-// v4.6: 관성모멘트 배율 — armSpread 0→1 이면 I 가 1.0→2.6 배 (각운동량 L 은 그대로라 ω = L/I 가 즉시 감속/가속)
+// v4.7: 관성모멘트 배율 — armSpread 0→1 이면 I 가 1.0→2.6 배 (각운동량 L 은 그대로라 ω = L/I 가 즉시 감속/가속)
 export function armMOIMul(spread) { return 1 + clamp(spread || 0, 0, 1) * (ARM.moiMax - 1); }
+
+// ------------------------------------------------------------------ v4.7 스와이프 목표(armTarget) · '0.1초 봐주는 룰' 링버퍼
+// pointermove 는 setArmTarget(v) 로 숫자 목표만 기록한다(동기 DOM 쓰기 0).
+// 실제 팔 벌림(armSpread)은 physics.update 가 매 프레임 실시간(1-exp(-k·rawDt)) 으로 부드럽게 추종 → ω=L/I 급변(pop) 없음.
+export function setArmTarget(v) {
+  const dv = game.diver;
+  const t = clamp(v == null ? 0 : +v, 0, 1);
+  if (dv.armFollow && Math.abs(t - (dv.armTarget || 0)) < ARM.targetEps) return dv.armTarget;
+  dv.armTarget = t; dv.armFollow = true;
+  return t;
+}
+export function clearArmTarget() { const dv = game.diver; dv.armTarget = 0; dv.armFollow = false; return 0; }
+
+// v4.7 0.1초 세이프 링버퍼 — 낙하 중 매 게임 틱의 입수각 오차(errDeg)를 최근 0.10초(게임 시간) 창에 기록
+const GRING = { N: GRACE.ring, t: new Float64Array(GRACE.ring), err: new Float64Array(GRACE.ring), ang: new Float64Array(GRACE.ring), head: 0, n: 0, pushes: 0 };
+function graceReset() { GRING.head = 0; GRING.n = 0; }
+function gracePush(t, ang) {
+  const e = evaluateEntry(ang);
+  GRING.t[GRING.head] = t; GRING.err[GRING.head] = e.errDeg; GRING.ang[GRING.head] = ang;
+  GRING.head = (GRING.head + 1) % GRING.N;
+  if (GRING.n < GRING.N) GRING.n++;
+  GRING.pushes++;
+  game.grace.samples = GRING.n;
+}
+// 최근 windowUnits 안에서 오차가 가장 작았던 샘플(현재 샘플 포함)을 찾는다. 없으면 null.
+function graceBest(tNow) {
+  const from = tNow - GRACE.windowUnits - 1e-9;
+  let bi = -1, be = Infinity;
+  for (let i = 0; i < GRING.n; i++) {
+    const idx = (GRING.head - 1 - i + GRING.N * 2) % GRING.N;
+    if (GRING.t[idx] < from) break;          // 링은 시간 오름차순(뒤로 갈수록 오래됨)
+    if (GRING.err[idx] < be) { be = GRING.err[idx]; bi = idx; }
+  }
+  if (bi < 0) return null;
+  return { idx: bi, t: GRING.t[bi], errDeg: GRING.err[bi], ang: GRING.ang[bi] };
+}
+export function graceInfo() {
+  const g = game.grace;
+  const lag = g.bestLagSec;
+  return { active: !!g.active, saved: !!g.saved, windowSec: GRACE.windowSec, windowUnits: GRACE.windowUnits,
+    rawErrDeg: g.rawErrDeg == null ? null : +g.rawErrDeg.toFixed(2), savedErrDeg: g.savedErrDeg == null ? null : +g.savedErrDeg.toFixed(2),
+    rawScore: g.rawScore == null ? null : +g.rawScore.toFixed(3), savedScore: g.savedScore == null ? null : +g.savedScore.toFixed(3),
+    bestLagSec: lag == null ? null : +lag.toFixed(3), samples: GRING.n, ringCap: GRING.N, angle: +game.diver.angle.toFixed(4),
+    armTarget: +(game.diver.armTarget || 0).toFixed(4), armFollow: !!game.diver.armFollow, armSpread: +(game.diver.armSpread || 0).toFixed(4),
+    diveClock: +game.diveClock.toFixed(3), pushes: GRING.pushes };
+}
 
 export function update(rawDt) {
   // 자동 입수 슬로우모션과 사용자 저속모드가 겹쳐도 충돌 없이 Math.min
@@ -278,6 +346,15 @@ export function update(rawDt) {
     game.diveClock += dt;
     const dv = game.diver;
     const touching = game.input.isTouching;
+    const rawS = rawDt || 0.01667;
+
+    // ---- v4.7 팔 벌림 부드러운 추종: pointermove 가 기록한 목표(armTarget)를 실시간 1-exp(-k·rawDt) 로 따라간다.
+    //      (v4.6 은 pointermove 마다 armSpread 를 직접 바꿔 ω = L/I 가 한 프레임에 튀었다 — pop 제거)
+    if (dv.armFollow) {
+      dv.armSpread = damp(dv.armSpread || 0, dv.armTarget || 0, ARM.followK, rawS);
+      if (Math.abs(dv.armSpread - (dv.armTarget || 0)) <= ARM.followSnap) dv.armSpread = dv.armTarget || 0;
+      dv.armSpread = clamp(dv.armSpread, 0, 1);
+    }
 
     // ---- v4.6 관성모멘트 배율 (팔 벌림): armSpread 0→1 이면 I ×1.0→×2.6 — 각운동량 L 은 보존되므로 ω 가 즉시 1/2.6 로 감속
     const moiArm = armMOIMul(dv.armSpread || 0);
@@ -288,8 +365,8 @@ export function update(rawDt) {
         if (HOOKS.audioWhoosh) HOOKS.audioWhoosh(0.42, 'hold');
       }
       dv.holdT += rawF;
-      // v4.6: TUCK(꾹 누르기) 중에는 팔을 자동으로 몸 쪽으로 접는다 → I 도 함께 줄어 빠른 회전
-      if (dv.holdT > P.tapWindow && (dv.armSpread || 0) > 0.001) dv.armSpread = damp(dv.armSpread, 0, ARM.tuckFold, dt);
+      // v4.6: TUCK(꾹 누르기) 중에는 팔을 자동으로 몸 쪽으로 접는다 → I 도 함께 줄어 빠른 회전 (v4.7: 목표를 0 으로)
+      if (dv.holdT > P.tapWindow && ((dv.armSpread || 0) > 0.001 || (dv.armTarget || 0) > 0.001)) { dv.armTarget = 0; dv.armFollow = true; }
     } else {
       if (dv.wasTouch) {
         if (dv.holdT <= P.tapWindow) {   // 짧은 탭(≈200ms 이내): 작은 회전 킥 + 부드러운 감속
@@ -334,6 +411,12 @@ export function update(rawDt) {
 
     if (game.trail.length === 0 || Math.hypot(game.diver.x - game.trail[game.trail.length - 1].x, game.diver.y - game.trail[game.trail.length - 1].y) > 30) {
       game.trail.push({ x: game.diver.x, y: game.diver.y });
+    }
+
+    // v4.7 '0.1초 봐주는 룰': 낙하 중 매 게임 틱의 입수각 오차를 링버퍼에 기록 (최근 0.10초 게임 시간)
+    {
+      const bendNow = HOOKS.getSpineBend ? HOOKS.getSpineBend() : 0;
+      gracePush(game.diveClock, game.diver.angle - bendNow);
     }
 
     // 수면 첫 접촉(리딩 엣지: 머리 끝/발 끝/몸통) 감지 → 자동 입수 슬로우모션 스플래시
@@ -488,8 +571,26 @@ export function handleEntry() {
 
   // v3.1: 웅크리기(TUCK/PIKE)로 허리가 굽은 만큼 골반→머리(척추) 벡터 기준으로 각도를 보정해 판정
   const spineBend = HOOKS.getSpineBend ? HOOKS.getSpineBend() : 0;
-  const E = evaluateEntry(game.diver.angle - spineBend);
-  const deg = Math.round(E.errDeg);
+  let E = evaluateEntry(game.diver.angle - spineBend);
+  let deg = Math.round(E.errDeg);
+  const rawErrDeg = E.errDeg;                                   // v4.7: 세이프 보정 전(현재 각도) 오차
+  let graceSaved = false;
+  // v4.7 '0.1초 봐주는 룰': 2×PERFECT 보상이 있으면 직전 0.10초(게임 시간) 창에서 가장 좋았던 입수각을 찾아
+  //   현재보다 점수가 실제로 높을 때만 그 각도로 채점한다 (evaluateEntry 식 자체는 그대로 · 보상 없으면 동작 0).
+  if (game.grace.active) {
+    const best = graceBest(game.diveClock);
+    if (best && best.errDeg < rawErrDeg - 1e-6) {
+      const Es = evaluateEntry(best.ang);
+      if (Es.score > E.score + 1e-6) {
+        graceSaved = true;
+        game.grace.saved = true;
+        game.grace.rawErrDeg = rawErrDeg; game.grace.savedErrDeg = best.errDeg;
+        game.grace.rawScore = E.score; game.grace.savedScore = Es.score;
+        game.grace.bestLagSec = Math.max(0, (game.diveClock - best.t) / 60);   // dt 단위 → 초(정상 60fps 기준)
+        E = Es; deg = Math.round(E.errDeg);
+      }
+    }
+  }
   const rawScore = E.headFirst ? E.headScore : 0;   // happy/ok/hurt 문턱은 머리부터 입수 점수 기준
   const score = E.score;
   const isRipEntry = E.headFirst && rawScore > 8.5;
@@ -533,7 +634,8 @@ export function handleEntry() {
   const steam = space && game.space.heat > 0.18;
   game.space.charred = charred; game.space.steam = steam || null;
   // v4.4 결과 1줄 코칭 — 플레이어 눈높이의 구체적 조언 (+ 도약 보너스 문구)
-  const coachText = coachFor(E, deg);
+  // v4.7: 0.1초 세이프가 실제로 점수를 올렸으면 전용 코칭으로 교체
+  const coachText = graceSaved ? '퍼펙트 2회 보상으로 아슬아슬하게 세이프! ✨' : coachFor(E, deg);
   const spInfo = game.spring;
   const springBonus = spInfo && spInfo.skipped ? 0 : (spInfo ? spInfo.bonus : 0);
   const springGrade = spInfo && spInfo.skipped ? 'miss' : (spInfo ? spInfo.grade : 'miss');
@@ -541,7 +643,12 @@ export function handleEntry() {
     score: rawScore, scoreShown: score, diffDeg: deg, tiltDeg: Math.round(E.tiltDeg), spineBendDeg: +(spineBend * 180 / Math.PI).toFixed(1),
     isRipEntry, mood, bellyflop, backflop: E.flat && E.backFlop, flat: E.flat, feetFirst: E.feetFirst, reaction, badge,
     space, charred, steam, flopType: E.flopType,
-    coach: coachText, springBonus, springGrade, springText: springBonus > 0 ? ('도약 +' + Math.round(springBonus * 100) + '%') : ''
+    coach: coachText, springBonus, springGrade, springText: springBonus > 0 ? ('도약 +' + Math.round(springBonus * 100) + '%') : '',
+    // v4.7 '0.1초 봐주는 룰' 결과 (보상 없음 / 미발동이면 graceSaved=false, rawErrDeg 그대로 채점)
+    graceActive: !!game.grace.active, graceSaved, graceRawDeg: Math.round(rawErrDeg), graceSavedDeg: deg,
+    graceRawErrDeg: +rawErrDeg.toFixed(2), graceSavedErrDeg: +E.errDeg.toFixed(2),
+    graceRawScore: game.grace.rawScore == null ? null : +game.grace.rawScore.toFixed(3), graceSavedScore: graceSaved ? +score.toFixed(3) : null,
+    graceLagSec: game.grace.bestLagSec == null ? null : +game.grace.bestLagSec.toFixed(3)
   };
   const entryRef = game.entry;
   if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType, charred);
@@ -580,6 +687,11 @@ export function handleEntry() {
       const sb = entryRef.springBonus || 0;
       UI.resSpring.classList.toggle('hidden', !(sb > 0));
       UI.resSpring.innerText = sb > 0 ? ('🚀 ' + entryRef.springText) : '';
+    }
+    // v4.7 0.1초 세이프 발동 배지: ✨ 0.1초 세이프 발동! ({rawErr}° → {savedErr}°)
+    if (UI.resGrace) {
+      UI.resGrace.classList.toggle('hidden', !entryRef.graceSaved);
+      UI.resGrace.innerText = entryRef.graceSaved ? ('✨ 0.1초 세이프 발동! (' + entryRef.graceRawDeg + '° → ' + entryRef.graceSavedDeg + '°)') : '';
     }
 
     // 수심 업데이트 루프에서 최종 수심 갱신하도록 함

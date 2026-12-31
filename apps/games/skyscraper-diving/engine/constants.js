@@ -79,7 +79,7 @@ export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
-export const APP_VERSION = 'v4.6';
+export const APP_VERSION = 'v4.7';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
@@ -122,7 +122,24 @@ export const ARM = {
   swipeThresh: 14,      // 좌우 스와이프로 판정하는 최소 수평 이동(px)
   tapMove: 12,          // 이 미만 이동은 탭(짧게)/꾹 누르기(TUCK)
   tuckFold: 6.0,        // TUCK(꾹 누르기) 중 팔을 몸 쪽으로 접는 속도(1/s)
-  spreadDeg: 88         // 시각적 팔 벌림 각도(머리 위 유선형 → 몸 옆 수평)
+  spreadDeg: 88,        // 시각적 팔 벌림 각도(머리 위 유선형 → 몸 옆 수평)
+  // v4.7: pointermove 는 목표값만 기록 — physics 가 실시간(1-exp(-k·rawDt))으로 부드럽게 추종해 ω=L/I 급변(pop) 제거
+  followK: 25,          // 목표 추종 속도(1/s, 실시간 기준 · τ=40ms)
+  followSnap: 0.0004,   // 목표에 이만큼 가까우면 스냅
+  targetEps: 0.0008,    // 스와이프 중 목표 변화 무시 임계값(지터 0)
+  barEps: 0.005         // 미니 바 DOM 갱신 임계값(변화 0.005 이상일 때만)
+};
+
+// ------------------------------------------------------------------ v4.7 '0.1초 봐주는 룰' (제자리 점프 2×PERFECT 보상)
+// 2회 모두 PERFECT(도약 +35%)로 출발하면 낙하 중 최근 0.10초(게임 시간) 링버퍼를 기록해 두었다가,
+// 수면에 닿는 순간 '현재 각도 오차' vs '직전 0.10초 안에서 가장 좋았던 각도 오차' 중 더 좋은 쪽으로 채점한다.
+// 시간 단위: physics 의 게임 시간은 dt(=timeScale) 누적이라 60fps 정상 속도에서 1단위 = 1/60초 → 0.10초 = 6.0 단위.
+// 저속모드(0.35×)에서도 같은 게임 시간 창(프레임 수 0.35배 → 실시간 약 0.29초)이라 낙하 거리 기준으로 공정하다.
+export const GRACE = {
+  windowSec: 0.10,      // 세이프 윈도우(게임 시간, 초)
+  windowUnits: 6.0,     // 같은 값의 dt 단위(0.10 × 60)
+  ring: 64,             // 낙하 중 입수각 오차 링버퍼 크기
+  badge: '✨ 0.1초 세이프 ON'
 };
 
 // ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)

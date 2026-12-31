@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.6 — main.js
+   스카이스크래퍼 다이빙 v4.7 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
@@ -9,8 +9,11 @@
    (v4.5: BGM 4종 심리스 무한 루프 — 시간대/우주 모드 자동 크로스페이드 · SFX 자동 덕킹 · 🎵 음악 / 🔊 효과음 분리 토글)
    (v4.6: 제자리 점프 터치 버그 수정 — Pointer Events 단일 경로·화면 어디를 탭해도 판정·220ms 입력 가드·펌프당 최대 10회 왕복(11.5초)
           · 좌우 스와이프로 팔 벌리기/모으기(관성모멘트 I ×1.0→×2.6 · L = I·ω) + 팔 미니 바)
+   (v4.7: 스와이프 최적화 — pointermove 는 목표(armTarget)만 기록(DOM 0) → physics 부드러운 추종(1-exp(-k·rawDt))
+          · rAF 게이지 DOM 쓰기 임계값(0.005)+transform GPU 합성 · 리본 링버퍼 재사용(GC 0) · touch-action wrapper
+          · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우 + ✨ 배지/결과 카드)
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, TOD_STORE_KEY, BGM } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, GRACE, TOD_STORE_KEY, BGM } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
@@ -24,7 +27,7 @@ import {
   initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
   updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
 } from './vfx.js';
-import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT } from './physics.js';
+import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo } from './physics.js';
 import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
   gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
@@ -109,7 +112,9 @@ Object.assign(UI, {
   todIc: document.getElementById('tod-ic'),
   todText: document.getElementById('tod-text'),
   resCoach: document.getElementById('resCoach'),
-  resSpring: document.getElementById('resSpring')
+  resSpring: document.getElementById('resSpring'),
+  // v4.7 0.1초 세이프 결과 배지
+  resGrace: document.getElementById('resGrace')
 });
 S.gameRef = game;
 
@@ -210,8 +215,13 @@ function springHitFx(grade) {
 }
 HOOKS.onSpringHit = springHitFx;
 
-// ------------------------------------------------------------------ v4.4 실시간 입수각 미니 게이지
-const AG = { el: null, deg: null, lbl: null, needle: null, arc: null, shown: null, G: null };
+// ------------------------------------------------------------------ v4.7 DOM 쓰기 카운터 (검증용 — rAF 게이지 갱신만 집계)
+const DOMW = { ang: 0, arm: 0, grace: 0, total: 0 };
+function resetDomWrites() { DOMW.ang = 0; DOMW.arm = 0; DOMW.grace = 0; DOMW.total = 0; }
+function domStats() { return { ang: DOMW.ang, arm: DOMW.arm, grace: DOMW.grace, total: DOMW.ang + DOMW.arm + DOMW.grace }; }
+
+// ------------------------------------------------------------------ v4.4 실시간 입수각 미니 게이지 (v4.7: 변화 임계값 + 캐시 — 같은 값이면 DOM 안 씀)
+const AG = { el: null, deg: null, lbl: null, needle: null, arc: null, shown: null, G: null, lastNeedle: -1, lastArc: '', lastDegText: null, lastLbl: null, lastBand: '', lastDatasetDeg: null };
 function arcPathSvg(cx, cy, r, a0, a1) {
   const pt = (a) => { const t = a * Math.PI / 180; return [cx + r * Math.cos(t), cy + r * Math.sin(t)]; };
   const s = pt(a0), e = pt(a1), large = Math.abs(a1 - a0) > 180 ? 1 : 0;
@@ -231,45 +241,97 @@ function agDom() {
 function updateAngleGauge() {
   const D = agDom(); if (!D.el) return;
   const show = game.state === 'diving';
-  if (show !== AG.shown) { D.el.classList.toggle('hidden', !show); D.el.setAttribute('aria-hidden', show ? 'false' : 'true'); AG.shown = show; }
-  if (!show) return;
+  if (show !== AG.shown) { D.el.classList.toggle('hidden', !show); D.el.setAttribute('aria-hidden', show ? 'false' : 'true'); AG.shown = show; DOMW.ang++; }
+  if (!show) { updateGraceBadge(false); return; }
   const bend = HOOKS.getSpineBend ? HOOKS.getSpineBend() : 0;
   const E = evaluateEntry(game.diver.angle - bend);
   const deg = clamp(E.errDeg, 0, 180);
   const band = deg <= 15 ? 'ok' : (deg <= 39 ? 'warn' : 'bad');
   const col = band === 'ok' ? '#4ade80' : (band === 'warn' ? '#facc15' : '#f87171');
   const lbl = band === 'ok' ? '수직!' : (band === 'warn' ? '주의' : '배치기!');
-  if (D.needle) D.needle.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ' 50 50)');
-  if (D.arc) { D.arc.setAttribute('d', deg > 0.4 ? arcPathSvg(50, 50, 33, 90, 90 + deg) : ''); D.arc.setAttribute('stroke', col); }
-  if (D.deg) { D.deg.textContent = Math.round(deg) + '°'; D.deg.style.color = col; }
-  if (D.lbl) { D.lbl.textContent = lbl; D.lbl.style.color = col; }
-  D.el.dataset.band = band; D.el.dataset.deg = String(Math.round(deg));
-  D.el.dataset.label = lbl;
+  // 0.1° 이상 변할 때만 바늘·아크·숫자 갱신 (같은 값이면 DOM 쓰기 0)
+  if (D.needle && Math.abs(deg - AG.lastNeedle) >= 0.1) {
+    D.needle.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ' 50 50)'); AG.lastNeedle = deg; DOMW.ang++;
+  }
+  const arcKey = (deg > 0.4 ? deg.toFixed(1) : '0') + '|' + band;
+  if (D.arc && arcKey !== AG.lastArc) {
+    D.arc.setAttribute('d', deg > 0.4 ? arcPathSvg(50, 50, 33, 90, 90 + deg) : '');
+    D.arc.setAttribute('stroke', col); AG.lastArc = arcKey; DOMW.ang++;
+  }
+  const degText = Math.round(deg) + '°';
+  if (D.deg && (degText !== AG.lastDegText || band !== AG.lastBand)) {
+    D.deg.textContent = degText; D.deg.style.color = col; AG.lastDegText = degText; DOMW.ang++;
+  }
+  if (D.lbl && (lbl !== AG.lastLbl || band !== AG.lastBand)) {
+    D.lbl.textContent = lbl; D.lbl.style.color = col; AG.lastLbl = lbl; DOMW.ang++;
+  }
+  if (band !== AG.lastBand) { D.el.dataset.band = band; D.el.dataset.label = lbl; DOMW.ang++; }
+  if (degText !== AG.lastDatasetDeg) { D.el.dataset.deg = String(Math.round(deg)); AG.lastDatasetDeg = degText; DOMW.ang++; }
+  AG.lastBand = band;
   if (AG.G) Object.assign(AG.G, { deg: +deg.toFixed(2), band, label: lbl, color: col, visible: true });
   updateArmGauge();
+  updateGraceBadge(!!game.grace.active);
 }
 
-// ------------------------------------------------------------------ v4.6 팔 벌리기 미니 바 (관성모멘트 I ×1.0~×2.6)
-const ARMG = { bar: null, fill: null, knob: null, val: null, visible: null };
+// ------------------------------------------------------------------ v4.7 0.1초 세이프 배지 (입수각 게이지 안 + 도약 토스트)
+const GRB = { badge: null, shown: null, toast: null, toastShown: 0 };
+function updateGraceBadge(on) {
+  if (!GRB.badge) GRB.badge = document.getElementById('graceBadge');
+  const el = GRB.badge; if (!el) return;
+  const v = !!on;
+  if (v !== GRB.shown) {
+    el.classList.toggle('hidden', !v); el.setAttribute('aria-hidden', v ? 'false' : 'true'); GRB.shown = v; DOMW.grace++;
+  }
+}
+function tweenGraceToast() {
+  const el = document.getElementById('graceToast'); if (!el) return;
+  GRB.toast = el; GRB.toastShown = (GRB.toastShown || 0) + 1;
+  el.classList.add('show');
+  tweenEl(el, 1900, (e, u) => {
+    let op = 1, sc = 1, ty = 0;
+    if (u < 0.10) { op = u / 0.10; sc = 0.72 + 0.28 * (u / 0.10); }
+    else if (u > 0.78) { op = Math.max(0, 1 - (u - 0.78) / 0.22); ty = -10 * ((u - 0.78) / 0.22); }
+    e.style.opacity = op.toFixed(3);
+    e.style.transform = 'translateX(-50%) scale(' + sc.toFixed(3) + ') translateY(' + ty.toFixed(1) + 'px)';
+  }, (e) => { e.style.opacity = '0'; e.style.transform = ''; e.classList.remove('show'); });
+}
+HOOKS.domGraceOn = () => { try { tweenGraceToast(); } catch (e) {} };
+
+// ------------------------------------------------------------------ v4.6 팔 벌리기 미니 바 (v4.7: 임계값 0.005 + transform GPU 합성 — left/width 는 레이아웃 유발)
+const ARMG = { bar: null, fill: null, knob: null, val: null, track: null, trackW: 0, lastSpread: -1, lastTxt: '', lastSpreadV: '', lastPct: '' };
 function armGaugeDom() {
   if (!ARMG.bar) {
     ARMG.bar = document.getElementById('armBar'); ARMG.fill = document.getElementById('agArmFill');
     ARMG.knob = document.getElementById('agArmKnob'); ARMG.val = document.getElementById('agArmI');
+    ARMG.track = document.getElementById('agArmTrack');
   }
   return ARMG;
+}
+function armTrackWidth() {
+  const D = armGaugeDom(); if (!D.track) return 0;
+  if (!D.trackW) D.trackW = D.track.clientWidth || 1;   // 게이지가 보일 때 한 번만 읽어 캐시 (pointermove 에서는 절대 안 읽음)
+  return D.trackW;
 }
 function updateArmGauge() {
   const D = armGaugeDom(); if (!D.bar) return;
   const sp = clamp(game.diver.armSpread || 0, 0, 1);
   const mul = 1 + sp * (ARM.moiMax - 1);
   const pct = (sp * 100).toFixed(1) + '%';
-  if (D.fill) D.fill.style.width = pct;
-  if (D.knob) D.knob.style.left = pct;
   const txt = 'I ×' + mul.toFixed(1);
-  if (D.val && D.val.textContent !== txt) D.val.textContent = txt;
   const sprd = sp > 0.03;
-  if (D.bar.dataset.spread !== (sprd ? '1' : '0')) { D.bar.dataset.spread = sprd ? '1' : '0'; D.bar.classList.toggle('spread', sprd); }
-  D.bar.dataset.spreadV = sp.toFixed(2);
+  const changed = Math.abs(sp - ARMG.lastSpread) >= ARM.barEps || (sp === 0 && ARMG.lastSpread !== 0) || (sp === 1 && ARMG.lastSpread !== 1);
+  if (changed) {
+    const w = armTrackWidth();
+    if (D.fill) { D.fill.style.transform = 'scaleX(' + sp.toFixed(4) + ')'; DOMW.arm++; }
+    if (D.knob && w) { D.knob.style.transform = 'translateX(' + (sp * w).toFixed(1) + 'px)'; DOMW.arm++; }
+    if (D.fill && ARMG.lastPct !== pct) { D.fill.dataset.pct = pct; ARMG.lastPct = pct; DOMW.arm++; }
+    const spv = sp.toFixed(2);
+    if (ARMG.lastSpreadV !== spv) { D.bar.dataset.spreadV = spv; ARMG.lastSpreadV = spv; DOMW.arm++; }
+    ARMG.lastSpread = sp;
+  }
+  if (D.val && ARMG.lastTxt !== txt) { D.val.textContent = txt; ARMG.lastTxt = txt; DOMW.arm++; }
+  const sprKey = sprd ? '1' : '0';
+  if (D.bar.dataset.spread !== sprKey) { D.bar.dataset.spread = sprKey; D.bar.classList.toggle('spread', sprd); DOMW.arm++; }
 }
 function armInfo() {
   const dv = game.diver; const sp = clamp(dv.armSpread || 0, 0, 1);
@@ -280,7 +342,9 @@ function armInfo() {
   return {
     spread: +sp.toFixed(3), moiMul: +mul.toFixed(3), baseMOI: +baseMOI.toFixed(1), moi: +(baseMOI * mul).toFixed(1),
     angMom: +dv.angularMom.toFixed(3), angVel: +dv.angularVel.toFixed(4), pose: +(dv.poseFactor || 0).toFixed(3), taps: dv.taps || 0,
-    val: D.val ? D.val.textContent : null, fill: D.fill ? D.fill.style.width : null, spreadClass: !!(D.bar && D.bar.classList.contains('spread')),
+    val: D.val ? D.val.textContent : null, fill: D.fill ? (D.fill.dataset.pct || '0.0%') : null, spreadClass: !!(D.bar && D.bar.classList.contains('spread')),
+    fillTransform: D.fill ? D.fill.style.transform : null, knobTransform: D.knob ? D.knob.style.transform : null,
+    target: +(dv.armTarget || 0).toFixed(3), follow: !!dv.armFollow,
     box: b ? { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) } : null,
     gaugeHidden: !!(AG.el && AG.el.classList.contains('hidden'))
   };
@@ -739,6 +803,7 @@ function boot3D() {
 
 function resize3D() {
   if (!W3D.ok) return;
+  try { ARMG.trackW = 0; } catch (e) {}   // v4.7: 팔 미니 바 트랙 폭 캐시 무효화
   const renderer = RT.renderer, camera = RT.camera;
   const w = wrapper.clientWidth || 1, h = wrapper.clientHeight || 1;
   const dpr = Math.min(window.devicePixelRatio || 1, Q.dprCap) * gfxSpaceQ().dpr;   // v4.2: 자동 품질 level 에 따른 pixelRatio 계수 반영
@@ -939,7 +1004,7 @@ function isSpringSkip(target) {
   if (target.closest('#btn-jump')) return false;
   return !!target.closest('button, a, input, label, .gfx-panel, .showcase-nav-btn');
 }
-const PTR = { id: null, x0: 0, y0: 0, mode: 'idle', spread0: 0, t0: 0 };
+const PTR = { id: null, x0: 0, y0: 0, mode: 'idle', spread0: 0, t0: 0, armTarget: null, moves: 0, domWrites: 0 };
 function springInput() {
   const sp = game.spring;
   if (game.state !== 'spring' || !sp || !sp.active) return false;
@@ -961,7 +1026,7 @@ function handleInputStart(e) {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.isPrimary === false) return;
   PTR.id = e.pointerId; PTR.x0 = e.clientX; PTR.y0 = e.clientY; PTR.t0 = performance.now() || 0;
-  PTR.mode = 'press'; PTR.spread0 = clamp(game.diver.armSpread || 0, 0, 1);
+  PTR.mode = 'press'; PTR.spread0 = clamp(game.diver.armFollow ? (game.diver.armTarget || 0) : (game.diver.armSpread || 0), 0, 1); PTR.armTarget = null;
   game.input.isTouching = true;
   game.input.isDragging = true;
   game.input.lastX = e.clientX;
@@ -973,26 +1038,33 @@ function handleInputEnd(e) {
   game.input.isDragging = false;
   PTR.id = null; PTR.mode = 'idle';
 }
+// v4.7 스와이프 최적화: 포인터 이동 핸들러는 '목표 숫자'만 기록한다 (DOM 쓰기 0 · getBoundingClientRect 0 · 레이아웃 읽기 0).
+//  · 목표는 시작점 기준 절대값(PTR.spread0 + tx/swipePx) — 증분 누적이 아니라서 흔들림/지터가 없다.
+//  · 실제 팔 벌림(armSpread)·게이지 DOM 갱신은 physics / rAF 루프 안에서 부드럽게 따라온다.
 function handleInputMove(e) {
   if (!game.input.isDragging) return;
   if (PTR.id !== null && e.pointerId !== undefined && e.pointerId !== PTR.id) return;
+  PTR.moves++;
   const cx = e.clientX, cy = e.clientY;
   const dx = cx - game.input.lastX, dy = cy - game.input.lastY;
 
   if (game.state === 'diving') {
     const tx = cx - PTR.x0, ty = cy - PTR.y0;
     if (PTR.mode === 'press') {
-      // 좌우 스와이프 확정(수평 이동 ≥ 14px, 수직보다 수평 우세): 누름(TUCK)·탭킥 취소 후 armSpread 조절 모드로
+      // 좌우 스와이프 확정(수평 이동 ≥ 14px, 수직보다 수평 우세): 누름(TUCK)·탭킥 취소 후 armTarget 조절 모드로
       if (Math.abs(tx) >= ARM.swipeThresh && Math.abs(tx) > Math.abs(ty)) {
         PTR.mode = 'swipe';
         game.input.isTouching = false;
         game.diver.wasTouch = false; game.diver.holdT = 0;
-        game.diver.armSpread = clamp(PTR.spread0 + tx / ARM.swipePx, 0, 1);
+        const t = setArmTarget(clamp(PTR.spread0 + tx / ARM.swipePx, 0, 1));
+        PTR.armTarget = t;
         if (HOOKS.audioWhoosh) { try { HOOKS.audioWhoosh(0.46, 'hold'); } catch (err) {} }
       }
     } else if (PTR.mode === 'swipe') {
-      // 오른쪽으로 쓸면 팔 벌리기(느려짐), 왼쪽으로 쓰면 모으기(빨라짐)
-      game.diver.armSpread = clamp((game.diver.armSpread || 0) + dx / ARM.swipePx, 0, 1);
+      // 오른쪽으로 쓸면 팔 벌리기(느려짐), 왼쪽으로 쓰면 모으기(빨라짐) — 목표만 기록 (setArmTarget 내부 targetEps 미만 변화는 무시)
+      const t = clamp(PTR.spread0 + tx / ARM.swipePx, 0, 1);
+      const prev = PTR.armTarget == null ? -1 : PTR.armTarget;
+      if (Math.abs(t - prev) >= ARM.targetEps) PTR.armTarget = setArmTarget(t);
     }
   } else if (game.cameraMode === 'fixed' && CAM.freeze) {
     const s = 0.035;
@@ -1008,7 +1080,7 @@ function bindInputs() {
   window.addEventListener('pointerup', handleInputEnd);
   window.addEventListener('pointercancel', handleInputEnd);
   window.addEventListener('blur', () => handleInputEnd());
-  window.addEventListener('pointermove', handleInputMove);
+  window.addEventListener('pointermove', handleInputMove, { passive: true });
 
   UI.inpHeight.addEventListener('input', () => { if (game.state === 'ready') resetGame(false); });
   // v4.1 우주 이스터에그: 850m 끝에서 3초 홀드 (기존 빠른 2회 상승·더블탭 해금은 제거)
@@ -1121,13 +1193,30 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.6',
+  version: 'v4.7',
   get game() { return game; }, P,
   GFX,
   // v4.4 제자리 점프 · 시간대 · 입수각 미니 게이지 · 코칭 검증 핸들
   spring: () => Object.assign(springInfo(), { ringShown: game.spring.ringShown || 0 }),
   springTap: (g) => springTap(g),
   springInput: () => springInput(),
+  // v4.7 스와이프 최적화 · 0.1초 세이프 검증 핸들
+  armTarget: (v) => setArmTarget(v),
+  armClear: () => { game.diver.armTarget = 0; game.diver.armFollow = false; return true; },
+  grace: () => graceInfo(),
+  graceUI: () => {
+    const b = document.getElementById('graceBadge'), t = document.getElementById('graceToast'), r = UI.resGrace;
+    return {
+      badgeHidden: b ? b.classList.contains('hidden') : null, badgeText: b ? b.textContent : null,
+      toastClass: t ? t.className : null, toastOpacity: t ? +(parseFloat(t.style.opacity) || 0).toFixed(3) : null, toastText: t ? t.textContent : null, toastShown: GRB.toastShown || 0,
+      resGraceHidden: r ? r.classList.contains('hidden') : null, resGraceText: r ? r.textContent : null,
+      resCoach: UI.resCoach ? UI.resCoach.textContent : null, resSpring: UI.resSpring ? UI.resSpring.textContent : null,
+      resAngle: UI.resAngle ? UI.resAngle.textContent : null
+    };
+  },
+  domStats: () => domStats(),
+  domReset: () => { resetDomWrites(); return domStats(); },
+  ptr: () => ({ mode: PTR.mode, moves: PTR.moves, armTarget: PTR.armTarget, dragging: !!game.input.isDragging }),
   // v4.6 팔 벌리기(관성모멘트 L = I·ω) 검증 핸들
   arm: () => armInfo(),
   springUI: () => {
