@@ -822,7 +822,7 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.3-s2',
+  version: 'v4.3-s3',
   get game() { return game; }, P,
   GFX,
   // v4.1 850m 3초 홀드 해금 검증 핸들

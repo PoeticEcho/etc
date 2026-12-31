@@ -682,6 +682,29 @@ export function buildTextures() {
   T.facadeRes = makeFacadeSet('res');
   T.lotteTex = makeFacadeSet('lotte');
   // v4.3 2단계: T.burjTex(512² 구 파사드)는 고해상도 T.burjFacade 로 대체되어 제거(텍스처 메모리 절약)
+  // v4.3 3단계: 도심 빌딩 옥상(방수 시트·콘크리트 슬래브) 텍스처 — 4×4 방수 패널 + 이음매 + 자갈 결 + 얼룩
+  T.cityRoof = (function () {
+    const SZ = 256, N = 4, cs = SZ / N;
+    const rss = rng(7300);
+    const cv = makeCanvas(SZ, SZ, (g, w, h) => {
+      g.fillStyle = '#8d9196'; g.fillRect(0, 0, w, h);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const v = 128 + Math.floor(rss() * 26);
+        g.fillStyle = 'rgb(' + v + ',' + (v + 2) + ',' + (v + 5) + ')';
+        g.fillRect(i * cs + 2, j * cs + 2, cs - 4, cs - 4);
+      }
+      // 자갈·모래 결
+      for (let i = 0; i < 2400; i++) { const v = 96 + Math.floor(rss() * 96); g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.32)'; g.fillRect(rss() * w, rss() * h, 2, 2); }
+      // 방수 시트 이음매
+      g.strokeStyle = 'rgba(44,48,54,0.55)'; g.lineWidth = 3;
+      for (let k = 0; k <= N; k++) { g.beginPath(); g.moveTo(k * cs, 0); g.lineTo(k * cs, h); g.stroke(); g.beginPath(); g.moveTo(0, k * cs); g.lineTo(w, k * cs); g.stroke(); }
+      // 누수·물때 얼룩
+      for (let i = 0; i < 8; i++) { g.fillStyle = 'rgba(58,68,78,0.11)'; g.beginPath(); g.ellipse(rss() * w, rss() * h, 10 + rss() * 26, 8 + rss() * 18, rss() * 3, 0, TAU); g.fill(); }
+    });
+    const t = texFromCanvas(cv, { srgb: true });
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  })();
   // 녹청(자유의 여신상) 세로 줄무늬 알베도
   T.patinaAlbedo = (function () {
     const cv = makeCanvas(256, 256, (g, w, h) => {

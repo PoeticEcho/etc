@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.3-s2 — world.js
+   스카이스크래퍼 다이빙 v4.3-s3 — world.js
    사실적 하늘 돔·태양·다층 구름·도시 지면(도로/공원/강)·수영장·5종 랜드마크·재질·조명
    ============================================================================ */
 import { TAU, clamp, lerp, smoothstep, rng, makeCanvas, LMS, CLOUD_LAYERS, POOL } from './constants.js';
@@ -109,6 +109,9 @@ export function buildMaterials() {
   patchStd(M.cityRes, { rim: 0.15, rimPower: 2.6, rimColor: 0xffe9d0, noiseAmp: 0.34, noiseScale: 0.05, aoMode: 1, flatR: 0.80 }); regNormal(M.cityRes, 0.85); regEnv(M.cityRes, 0.26);
   M.cityTrim = new THREE.MeshStandardMaterial({ color: 0x4c5b70, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.5, metalness: 0.55, envMapIntensity: 0.75 });
   patchStd(M.cityTrim, { rim: 0.3, rimPower: 2.4, noiseAmp: 0.2, noiseScale: 0.15, aoMode: 1, flatR: 0.5 }); regNormal(M.cityTrim, 0.4); regEnv(M.cityTrim, 0.75);
+  // v4.3 3단계: 도심 빌딩 옥상 — 방수 시트·콘크리트 슬래브 텍스처 (옥상에 옆면 창문 텍스처가 입혀지지 않도록 별도 슬래브가 사용)
+  M.cityRoof = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.cityRoof, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.93, metalness: 0.02, envMapIntensity: 0.12 });
+  patchStd(M.cityRoof, { rim: 0.06, rimPower: 2.6, noiseAmp: 0.34, noiseScale: 0.05, aoMode: 0, flatR: 0.92 }); regNormal(M.cityRoof, 0.35); regEnv(M.cityRoof, 0.12);
   M.beacon = new THREE.MeshBasicMaterial({ color: 0xff3b2d, toneMapped: true }); M.beacon.userData._own = true;
   M.lamp = new THREE.MeshBasicMaterial({ color: 0xffd48a, toneMapped: true }); M.lamp.userData._own = true;
   M.lmGlassBand = new THREE.MeshStandardMaterial({ color: 0xa9dcff, transparent: true, opacity: 0.55, roughness: 0.08, metalness: 0.45, envMapIntensity: 1.5 });
@@ -200,6 +203,9 @@ export function buildLandmarkMats() {
   // 랜드마크 전용(고도 안개 페이드용 uHaze를 따로 제어 — 플레이어 타워/보드와 공유하지 않음)
   M.eiffel = new THREE.MeshStandardMaterial({ color: 0x8a6c50, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: T.metalRough, roughness: 1.0, metalness: 0.4, envMapIntensity: 0.85 });
   patchStd(M.eiffel, { rim: 0.32, rimPower: 2.4, noiseAmp: 0.5, noiseScale: 0.04, aoMode: 1, flatR: 0.85 }); regNormal(M.eiffel, 0.5); regEnv(M.eiffel, 0.85);
+  // v4.3 3단계: 에펠탑 4개 다리 석조 교각 받침대(콘크리트/석재) — 랜드마크 전용 재질(대기 안개 uHaze 를 에펠과 같이 받도록 eiffel 재질 목록에 포함)
+  M.eiffelStone = new THREE.MeshStandardMaterial({ color: 0xe2d6c2, map: T.concreteAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.65, 0.65), roughnessMap: T.concreteRough, roughness: 1.0, metalness: 0.02, envMapIntensity: 0.28 });
+  patchStd(M.eiffelStone, { rim: 0.16, rimPower: 2.6, noiseAmp: 0.62, noiseScale: 0.09, aoMode: 1, flatR: 0.9 }); regNormal(M.eiffelStone, 0.65); regEnv(M.eiffelStone, 0.28);
   M.lmSteel = new THREE.MeshStandardMaterial({ color: 0xb4c4d8, normalMap: T.metalNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.34, metalness: 0.72, envMapIntensity: 1.0 });
   patchStd(M.lmSteel, { rim: 0.36, rimPower: 2.3, noiseAmp: 0.2, noiseScale: 0.05, aoMode: 0, flatR: 0.72 }); regNormal(M.lmSteel, 0.35); regEnv(M.lmSteel, 1.0);
   M.lmConcrete = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.concreteAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.75, 0.75), roughnessMap: T.concreteRough, roughness: 1.0, metalness: 0.02, envMapIntensity: 0.35 });
@@ -231,7 +237,7 @@ export function buildLandmarkMats() {
   M.tabletFace = new THREE.MeshStandardMaterial({ map: M.tabletTex, roughness: 0.5, metalness: 0.35, envMapIntensity: 0.7 });
   patchStd(M.tabletFace, { rim: 0.3, rimPower: 2.4, rimColor: 0xfff0c0, noiseAmp: 0.25, noiseScale: 0.3, aoMode: 0, flatR: 0.6 }); regEnv(M.tabletFace, 0.7);
   // 랜드마크 재질은 자체 대기 원근(하늘색 페이드)을 쓰므로 three 기본 fog는 끈다
-  [M.stone, M.patina, M.gold, M.lotteGlass, M.lotteCrown, M.lotteCrownGlass, M.lotteDiagrid, M.lotteSteel, M.lotteSlit, M.burjGlass, M.burjDeck, M.burjTrim, M.burjSteel, M.glassDark, M.eiffel, M.lmSteel, M.lmConcrete, M.lmBoard, M.lmGlassBand, M.lamp, M.beacon, M.lotteBeacon, M.burjBeacon, M.patinaDark, M.flame, M.flameMid, M.flameCore, M.tabletFace].forEach(m => { m.fog = false; });
+  [M.stone, M.patina, M.gold, M.lotteGlass, M.lotteCrown, M.lotteCrownGlass, M.lotteDiagrid, M.lotteSteel, M.lotteSlit, M.burjGlass, M.burjDeck, M.burjTrim, M.burjSteel, M.glassDark, M.eiffel, M.eiffelStone, M.lmSteel, M.lmConcrete, M.lmBoard, M.lmGlassBand, M.lamp, M.beacon, M.lotteBeacon, M.burjBeacon, M.patinaDark, M.flame, M.flameMid, M.flameCore, M.tabletFace].forEach(m => { m.fog = false; });
 }
 
 // ------------------------------------------------------------------ 조명 · 하늘 · 구름
@@ -434,17 +440,30 @@ export function buildClouds() {
 }
 
 // ------------------------------------------------------------------ 건물 파사드 병합 유틸
+// v4.3 3단계: 파사드 박스 — 상·하면(옥상·바닥)을 제거한 4면 벽 전용 지오메트리.
+//   예전 BoxGeometry 는 +y(top) 면에도 옆면 창문 UV 가 입혀져 옥상이 창문 줄무늬로 보였다.
+//   이제 위를 향하는 파사드 삼각형 0개이고, 옥상은 cityRoof(방수 루프) 슬래브가 덮는다.
+//   수직 UV 도 반올림해 꽃대기 창 줄 반토막을 없앴다.
 export function facadeBox(w, h, d, bay, fl) {
-  const g = new THREE.BoxGeometry(w, h, d);
-  const uv = g.attributes.uv;
-  const ux = Math.max(1, Math.round(d / (4 * bay))), uz = Math.max(1, Math.round(w / (4 * bay))), uy = Math.max(1, h / (4 * fl));
-  for (let i = 0; i < uv.count; i++) {
-    const f = Math.floor(i / 4);
-    const u = uv.getX(i), v = uv.getY(i);
-    if (f === 0 || f === 1) uv.setXY(i, u * ux, v * uy);
-    else if (f === 2 || f === 3) uv.setXY(i, u * uz, v * Math.max(1, Math.round(d / (4 * bay))) * 0.5);
-    else uv.setXY(i, u * uz, v * uy);
-  }
+  const hw = w / 2, hd = d / 2, hh = h / 2;
+  const ux = Math.max(1, Math.round(d / (4 * bay))), uz = Math.max(1, Math.round(w / (4 * bay))), uy = Math.max(1, Math.round(h / (4 * fl)));
+  const pos = [], nor = [], uv = [], idx = [];
+  const quad = (nx, nz, p0, p1, p2, p3, su, sv) => {
+    const b = pos.length / 3;
+    pos.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]);
+    for (let i = 0; i < 4; i++) nor.push(nx, 0, nz);
+    uv.push(0, 0, su, 0, su, sv, 0, sv);
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  };
+  quad(1, 0, [hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd], ux, uy);     // +x
+  quad(-1, 0, [-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd], ux, uy); // -x
+  quad(0, 1, [-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd], uz, uy);     // +z
+  quad(0, -1, [hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd], uz, uy); // -z
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
   return g;
 }
 export function mergeGeos(list) {
@@ -549,15 +568,32 @@ export function buildCity() {
     S.ropeMesh = mesh; S.ropeCount = items.length;
   })();
 
-  // 도심 스카이라인 — 포디움·세트백 타워·옥상 설비·항공장애등·PBR 파사드 (재질별 병합 메시 5개)
+  // 도심 스카이라인 — 포디움·세트백 타워·옥상 설비·항공장애등·PBR 파사드 (재질별 병합 메시)
   const r = rng(4242);
-  const acc = { glass: [], conc: [], res: [], trim: [], beacon: [] };
+  const acc = { glass: [], conc: [], res: [], trim: [], beacon: [], roof: [] };
   const addBox = (key, w, h, d, lx, ly, lz, rot, cx, cy, cz, bay, fl) => {
-    const g = facadeBox(w, h, d, bay || 3.4, fl || 3.5);
+    // v4.3 3단계: 파사드(유리·콘크리트·주거)는 4면 벽 전용 facadeBox, 트림(코니스·파라펫·기계실)은 상·하면 포함 솔리드 박스
+    const g = key === 'trim' ? new THREE.BoxGeometry(w, h, d) : facadeBox(w, h, d, bay || 3.4, fl || 3.5);
     g.translate(lx, ly, lz);
     if (rot) g.rotateY(rot);
     g.translate(cx, cy, cz);
     acc[key].push(g);
+  };
+  // v4.3 3단계: 옥상 슬래브(방수·콘크리트 루프) — 옥상/포디움 상면 전용, UV 를 미터 스케일(12m 타일)로 펼쳐 창문 무늬가 없게 한다
+  const ROOF_TILE = 12;
+  const roofBox = (w, h, d, lx, ly, lz, rot, cx, cy, cz) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    const uv = g.attributes.uv;
+    const su = Math.max(1, w / ROOF_TILE), sv = Math.max(1, d / ROOF_TILE);
+    for (let i = 0; i < uv.count; i++) {
+      const f = Math.floor(i / 4), u = uv.getX(i), v = uv.getY(i);
+      if (f === 2 || f === 3) uv.setXY(i, u * su, v * sv);        // 상·하면
+      else uv.setXY(i, u * (f < 2 ? sv : su), v * Math.max(1, h / ROOF_TILE));
+    }
+    g.translate(lx, ly, lz);
+    if (rot) g.rotateY(rot);
+    g.translate(cx, cy, cz);
+    acc.roof.push(g);
   };
   const addCyl = (key, rt, rb, h, lx, ly, lz, rot, cx, cy, cz, seg) => {
     const g = new THREE.CylinderGeometry(rt, rb, h, seg || 10);
@@ -573,19 +609,46 @@ export function buildCity() {
     g.translate(cx, cy, cz);
     acc.beacon.push(g);
   };
+  // v4.3 3단계: 배치 검증 — 회전 사각형 SAT 최소 간격(4m) + 수영장 데크(반지름 108m) 안전 반경 밖.
+  //   전수 점검에서 15쌍 관주·5동 데크 침범이 나온 뒤, 무작위 배치 루푸에서 물리적 거절 조건으로 동결했다.
+  const POD_K = 1.26, GAP_MIN = 4.0, DECK_R = 108, DECK_MIN = DECK_R + 2.0;
+  const rectOf = (x, z, w, d, rot) => ({ x, z, hw: w * POD_K / 2, hd: d * POD_K / 2, c: Math.cos(rot), s: Math.sin(rot) });
+  const rectGap = (A, B) => {
+    let g = -Infinity;
+    for (const Q of [A, B]) for (const n of [[Q.c, -Q.s], [Q.s, Q.c]]) {
+      const ea = A.hw * Math.abs(A.c * n[0] - A.s * n[1]) + A.hd * Math.abs(A.s * n[0] + A.c * n[1]);
+      const eb = B.hw * Math.abs(B.c * n[0] - B.s * n[1]) + B.hd * Math.abs(B.s * n[0] + B.c * n[1]);
+      const dd = Math.abs((A.x - B.x) * n[0] + (A.z - B.z) * n[1]) - ea - eb;
+      if (dd > g) g = dd;
+    }
+    return g;
+  };
+  const distToRect = (R, px, pz) => {
+    const dx = px - R.x, dz = pz - R.z;
+    const lx = dx * R.c - dz * R.s, lz = dx * R.s + dz * R.c;
+    const qx = Math.max(Math.abs(lx) - R.hw, 0), qz = Math.max(Math.abs(lz) - R.hd, 0);
+    return Math.hypot(qx, qz);
+  };
   const baseY = 0.3, N = 64;
+  const layout = []; S.cityLayout = layout;
   let placed = 0, guard = 0;
-  while (placed < N && guard++ < N * 14) {
+  while (placed < N && guard++ < N * 90) {
     const ang = r() * TAU, rad = 112 + r() * r() * 640;
     const x = POOL.cx + Math.cos(ang) * rad, z = Math.sin(ang) * rad;
     const azO = Math.atan2(x, -z);
     if (azO > -0.15 && azO < 1.05) continue;          // 랜드마크 부채꼴 구역 비워 둠
     if (Math.hypot(x - 3.25, z) < 95) continue;       // 플레이어 타워·수영장 주변 확보
-    placed++;
     const w = 15 + r() * 20, d = 15 + r() * 20;
     const h = 26 + Math.pow(r(), 2) * 168;
     const rot = Math.floor(r() * 4) * Math.PI / 2 + (r() < 0.35 ? (r() - 0.5) * 0.34 : 0);
     const key = h > 95 ? 'glass' : (r() < 0.55 ? 'conc' : 'res');
+    // ② 수영장 데크 안전 반경: 포디움 외곽이 데크(108m) 밖인지 검사, ④ 기존 건물과 간격
+    const R = rectOf(x, z, w, d, rot);
+    if (distToRect(R, POOL.cx, POOL.cz) < DECK_MIN) continue;
+    let ok = true;
+    for (let q = 0; q < layout.length; q++) if (rectGap(R, layout[q]) < GAP_MIN) { ok = false; break; }
+    if (!ok) continue;
+    placed++;
     const nT = h > 120 ? 3 : (h > 60 ? 2 : 1);
     const fr = nT === 1 ? [1] : (nT === 2 ? [0.62, 0.38] : [0.52, 0.28, 0.20]);
     let y0 = 0, ww = w, dd = d, topW = w, topD = d;
@@ -596,10 +659,15 @@ export function buildCity() {
       topW = ww; topD = dd;
       y0 += th; ww *= 0.76; dd *= 0.76;
     }
+    // v4.3 3단계: 옥상 슬래브 — 코니스 띠(어두운 트림) 안쪽을 방수 루프 텍스처로 덮는다. 파라펫(z ±topD/2)·기계실은 그 위에 그대로.
+    const roofW = topW - 0.7, roofD = topD - 0.7;
+    roofBox(roofW, 0.16, roofD, 0, h + 0.62, 0, rot, x, baseY, z);
     // 저층부 포디움(로비·아케이드 띠 + 캐노피)
     const podH = 5 + r() * 4;
     addBox('conc', w * 1.26, podH, d * 1.26, 0, podH / 2, 0, rot, x, baseY, z);
     addBox('trim', w * 1.26 + 1.4, 0.5, d * 1.26 + 1.4, 0, podH + 0.25, 0, rot, x, baseY, z);
+    // v4.3 3단계: 포디움 옥상 링도 방수 루프 슬래브로 마감(타워가 관통하는 안쪽은 타워 벽에 가려짐)
+    roofBox(w * 1.26 - 0.5, 0.14, d * 1.26 - 0.5, 0, podH + 0.56, 0, rot, x, baseY, z);
     // 옥상: 파라펫 + 기계실 + 냉각탑 + 안테나 + 항공장애등
     const ty = h + 0.6;
     addBox('trim', topW, 1.1, 0.45, 0, ty + 0.55, topD / 2, rot, x, baseY, z);
@@ -611,10 +679,12 @@ export function buildCity() {
     const ah = 6 + r() * 11;
     addCyl('trim', 0.12, 0.22, ah, topW * 0.08, ty + 2.6 + ah / 2, -topD * 0.08, rot, x, baseY, z, 6);
     addBall(0.6, topW * 0.08, ty + 2.6 + ah + 0.4, -topD * 0.08, rot, x, baseY, z);
+    // 검증용 배치 기록 (SAT 재검사·데크 거리·옥상 재료 확인에 사용)
+    layout.push({ x, z, w, d, h, rot, key, nT, topW, topD, podH, roofW, roofD, roofTopY: baseY + h + 0.70, podRoofY: baseY + podH + 0.63, hw: R.hw, hd: R.hd, c: R.c, s: R.s });
   }
   const mkCity = (list, mat) => { if (!list.length) return; const m = new THREE.Mesh(mergeGeos(list), mat); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; cg.add(m); };
   mkCity(acc.glass, S.mat.cityGlass); mkCity(acc.conc, S.mat.cityConc); mkCity(acc.res, S.mat.cityRes);
-  mkCity(acc.trim, S.mat.cityTrim); mkCity(acc.beacon, S.mat.beacon);
+  mkCity(acc.trim, S.mat.cityTrim); mkCity(acc.beacon, S.mat.beacon); mkCity(acc.roof, S.mat.cityRoof);
   S.cityCount = placed;
 }
 
@@ -879,8 +949,13 @@ export function buildTopDeck(g, H) {
 }
 export function buildPlatformTower(g, H) {
   const M = S.mat;
+  // v4.3 3단계: 기둥이 수면(y=0)에서 끝나 수면 위에 떠 보이던 문제 → 수영장 바닥(POOL.floorY=-13.45)까지 내린다.
+  //   밑동은 풀바닥에 정확히 닿고(접지 오차 0), 수중 풋팅 패드가 기둥 4개를 받친다.
+  const FLOOR = POOL.floorY;
   const legX = [-3.2, -0.8], legZ = [-1.3, 1.3];
-  for (const x of legX) for (const z of legZ) g.add(box(0.55, H, 0.55, M.concrete, x, H / 2, z));
+  const legH = H - FLOOR, legCy = (H + FLOOR) / 2;
+  for (const x of legX) for (const z of legZ) g.add(box(0.55, legH, 0.55, M.concrete, x, legCy, z));
+  g.add(box(4.2, 0.4, 4.2, M.concrete, -2.0, FLOOR + 0.2, 0));
   for (const y of [H * 0.42, H * 0.8]) {
     for (const z of legZ) g.add(box(2.95, 0.3, 0.34, M.concrete, -2.0, y, z));
     for (const x of legX) g.add(box(0.34, 0.3, 2.9, M.concrete, x, y, 0));
@@ -921,14 +996,42 @@ export function compassBar(mesh, e, o) { return mesh; }
 export function buildOlympicPlatform(g, it) {
   const M = S.mat, G = new THREE.Group();
   G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
-  landmarkMesh(G, new THREE.BoxGeometry(7.0, 10, 5.0), M.lmConcrete, 0, 5, 0);
+  // 본체 블록: 로컬 y 0..10 = 월드 0.3..10.3 → 수영장 데크 면(y=0.3)에 정확히 접지(부유·관통 0)
+  landmarkMesh(G, new THREE.BoxGeometry(7.0, 10, 5.0), M.lmConcrete, 0, 5, 0).name = 'platform_block';
   const decks = [[5, 1.0], [7.5, 1.0], [10, 1.5]];
+  const railList = [];
+  const addBar = (list, w, h, d, x, y, z) => { const b = new THREE.BoxGeometry(w, h, d); b.translate(x, y, z); list.push(b); };
   for (const [h, bw] of decks) {
     landmarkMesh(G, new THREE.BoxGeometry(8.2, 0.32, 6.0), M.lmConcrete, -0.6, h - 0.16, 0);
     landmarkMesh(G, new THREE.BoxGeometry(4.0, 0.12, bw), M.lmBoard, 4.0, h - 0.06, 0);
-    landmarkMesh(G, new THREE.BoxGeometry(8.2, 0.06, 0.06), M.lmSteel, -0.6, h + 0.95, 2.95);
-    for (const x of [-4.6, -2.8, -1.0, 0.8, 2.6]) landmarkMesh(G, new THREE.BoxGeometry(0.07, 0.95, 0.07), M.lmSteel, x, h + 0.48, 2.95);
+    // v4.3 3단계: 3면 안전 난간 — 스프링보드 정면 출구(+x)만 열어 두고 +z · -z · -x(뒤) 세 면을 상·중간 가로대 + 기둥으로 막는다
+    const RH = 0.98, yTop = h + RH, yMid = h + 0.52, zS = 2.86, xB = -4.56;
+    const runX = (z, x0, x1) => {
+      const L = x1 - x0, c = (x0 + x1) / 2;
+      addBar(railList, L, 0.065, 0.065, c, yTop, z);
+      addBar(railList, L, 0.045, 0.045, c, yMid, z);
+      const n = Math.max(1, Math.round(L / 1.9));
+      for (let i = 0; i <= n; i++) addBar(railList, 0.07, RH, 0.07, x0 + L * i / n, h + RH / 2, z);
+    };
+    const runZ = (x, z0, z1) => {
+      const L = z1 - z0, c = (z0 + z1) / 2;
+      addBar(railList, 0.065, 0.065, L, x, yTop, c);
+      addBar(railList, 0.045, 0.045, L, x, yMid, c);
+      const n = Math.max(1, Math.round(L / 1.9));
+      for (let i = 0; i <= n; i++) addBar(railList, 0.07, RH, 0.07, x, h + RH / 2, z0 + L * i / n);
+    };
+    runX(zS, xB, 3.42);        // +z 측면
+    runX(-zS, xB, 3.42);       // -z 측면
+    runZ(xB, -zS, 1.42);       // 뒤쪽(-x) 난간 — 사다리 개구부(z 1.42~2.38) 왼쪽
+    runZ(xB, 2.38, zS);        // 사다리 개구부 오른쪽 짧은 난간
   }
+  landmarkMesh(G, mergeGeos(railList), M.lmSteel).name = 'platform_rails';
+  // v4.3 3단계: 뒤쪽 사다리 — 손잡이 2줄 + 발판(런그) 0.3m 간격. 밑동은 데크(y=0.3)에 정확히 접지, 상단 데크 위 0.95m 까지 손잡이 연장
+  const lad = [], LZ = 1.9, LX = -4.78, ladTop = 10.95;
+  for (const z of [LZ - 0.33, LZ + 0.33]) addBar(lad, 0.075, ladTop, 0.075, LX, ladTop / 2, z);
+  for (let y = 0.3; y <= 9.91; y += 0.3) addBar(lad, 0.07, 0.05, 0.66, LX, y, LZ);
+  addBar(lad, 0.075, 0.075, 0.74, LX, ladTop - 0.06, LZ);
+  landmarkMesh(G, mergeGeos(lad), M.lmSteel).name = 'platform_ladder';
   landmarkMesh(G, new THREE.BoxGeometry(0.9, 10, 1.4), M.lmSteel, -3.6, 5, -2.6);
 }
 
@@ -1282,10 +1385,32 @@ export function buildEiffel(g, it) {
     if (y <= 276) return lerp(6.2, 2.0, (y - 196) / 80);
     return lerp(2.0, 0.6, (y - 276) / 24);
   };
+  // v4.3 3단계: 다리 밑동이 지면 아래 3.3m 파묻히던 문제 수정
+  //   ① 다리 관을 LEG_Y0 부터 시작하도록 올려 관 최하단이 지면 위(석조 교각 내부)에 머물게 하고
+  //   ② 지면(y=0.2 → 로컬 -0.1)에 정확히 안착하는 석조 교각 받침대(밑판 + 몸통) 4개를 각 다리 밑에 둔다.
+  const GROUND_LY = -0.1;   // 월드 지면 y=0.2 − 그룹 y 0.3
+  const LEG_Y0 = 4.6, PED_TOP = 7.2;
+  const pierBox = (w, h, d, mat, x, y, z) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const uv = geo.attributes.uv;
+    const su = Math.max(1, Math.round(Math.max(w, d) / 1.6)), sv = Math.max(1, Math.round(Math.max(h, d) / 1.6));
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+    return landmarkMesh(G, geo, mat, x, y, z);
+  };
+  let pierIdx = 0;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const pts = [];
-    for (let i = 0; i <= 12; i++) { const y = i / 12 * 57; const s = sAt(y); pts.push(new THREE.Vector3(sx * s, y, sz * s)); }
-    landmarkMesh(G, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 4.2, 7, false), M.eiffel);
+    for (let i = 0; i <= 12; i++) { const y = LEG_Y0 + (57 - LEG_Y0) * i / 12; const s = sAt(y); pts.push(new THREE.Vector3(sx * s, y, sz * s)); }
+    const tg = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 4.2, 7, false);
+    landmarkMesh(G, tg, M.eiffel);
+    // 교각 받침대 크기: 관 꼭짓점 중 PED_TOP 이하 부분의 실제 외곽을 감싸도록 계산(관이 교각 상면을 뚫고 나온다)
+    const pa = tg.attributes.position; let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
+    for (let i = 0; i < pa.count; i++) { const vy = pa.getY(i); if (vy > PED_TOP) continue; const vx = pa.getX(i), vz = pa.getZ(i); if (vx < mnx) mnx = vx; if (vx > mxx) mxx = vx; if (vz < mnz) mnz = vz; if (vz > mxz) mxz = vz; }
+    const mg = 1.0, pw = (mxx - mnx) + 2 * mg, pd = (mxz - mnz) + 2 * mg, pcx = (mnx + mxx) / 2, pcz = (mnz + mxz) / 2;
+    const plinthH = 1.6, dieBot = GROUND_LY + plinthH - 0.05;
+    pierBox(pw + 2.0, plinthH, pd + 2.0, M.eiffelStone, pcx, GROUND_LY + plinthH / 2, pcz).name = 'eiffel_pier_base_' + pierIdx;
+    pierBox(pw, PED_TOP - dieBot, pd, M.eiffelStone, pcx, (PED_TOP + dieBot) / 2, pcz).name = 'eiffel_pier_' + pierIdx;
+    pierIdx++;
   }
   const faces = [
     (x, y, s) => new THREE.Vector3(x, y, s), (x, y, s) => new THREE.Vector3(x, y, -s),
@@ -1311,6 +1436,35 @@ export function buildEiffel(g, it) {
       bars.push([a2[0], y1, a2[1], b2[0], y1, b2[1], th]);
       bars.push([a[0], y0, a[1], b2[0], y1, b2[1], th * 0.62]);
       bars.push([b[0], y0, b[1], a2[0], y1, a2[1], th * 0.62]);
+    }
+  }
+  // v4.3 3단계: 57m 아래 하단 격자 — 기존 22구간 격자(57~276)와 같은 문법으로 4면 X자 철골 트러스를 10~57m 에도 채운다
+  const lowLevels = [10, 18, 26, 34, 42, 50, 57];
+  for (let l = 0; l < lowLevels.length - 1; l++) {
+    const y0 = lowLevels[l], y1 = lowLevels[l + 1], s0 = sAt(y0), s1 = sAt(y1), th = lerp(2.5, 2.0, l / (lowLevels.length - 1));
+    const C0 = [[s0, s0], [s0, -s0], [-s0, -s0], [-s0, s0]], C1 = [[s1, s1], [s1, -s1], [-s1, -s1], [-s1, s1]];
+    for (let c = 0; c < 4; c++) {
+      const a = C0[c], b = C0[(c + 1) % 4], a2 = C1[c], b2 = C1[(c + 1) % 4];
+      bars.push([a[0], y0, a[1], a2[0], y1, a2[1], th * 1.18]);
+      bars.push([a2[0], y1, a2[1], b2[0], y1, b2[1], th]);
+      bars.push([a[0], y0, a[1], b2[0], y1, b2[1], th * 0.66]);
+      bars.push([b[0], y0, b[1], a2[0], y1, a2[1], th * 0.66]);
+    }
+  }
+  // v4.3 3단계: 다리 4개의 매끈한 관을 감싸는 사선 철골 케이지(모서리 4현 + 면별 X자 브레이싱) — 가까이서 봐도 철탑 다리로 읽힌다
+  const CAGE_Y = [PED_TOP - 0.15, 13, 19.5, 26, 33.5, 41, 48.5, 57], CAGE_OFF = 4.55;
+  for (const sx2 of [-1, 1]) for (const sz2 of [-1, 1]) {
+    const ring = (y) => { const s = sAt(y), cx = sx2 * s, cz = sz2 * s; return [[cx - CAGE_OFF, y, cz - CAGE_OFF], [cx + CAGE_OFF, y, cz - CAGE_OFF], [cx + CAGE_OFF, y, cz + CAGE_OFF], [cx - CAGE_OFF, y, cz + CAGE_OFF]]; };
+    for (let l = 0; l < CAGE_Y.length - 1; l++) {
+      const A = ring(CAGE_Y[l]), B = ring(CAGE_Y[l + 1]);
+      const thC = lerp(1.5, 1.0, l / (CAGE_Y.length - 1)), thX = thC * 0.6;
+      for (let c = 0; c < 4; c++) {
+        const a = A[c], b = A[(c + 1) % 4], a2 = B[c], b2 = B[(c + 1) % 4];
+        bars.push([a[0], a[1], a[2], a2[0], a2[1], a2[2], thC]);          // 모서리 현
+        bars.push([a2[0], a2[1], a2[2], b2[0], b2[1], b2[2], thC * 0.8]); // 상단 링
+        bars.push([a[0], a[1], a[2], b2[0], b2[1], b2[2], thX]);          // X 사선
+        bars.push([b[0], b[1], b[2], a2[0], a2[1], a2[2], thX]);
+      }
     }
   }
   const mesh = new THREE.InstancedMesh(own(new THREE.BoxGeometry(1, 1, 1)), M.eiffel, bars.length);
@@ -1543,7 +1697,7 @@ export function buildLandmarks() {
   const M = S.mat;
   const matMap = {
     platform: [M.lmConcrete, M.lmBoard, M.lmSteel], statue: [M.stone, M.patina, M.patinaDark, M.gold, M.flame, M.flameMid, M.tabletFace],
-    eiffel: [M.eiffel, M.lmSteel], lotte: [M.lotteGlass, M.lotteCrown, M.lotteCrownGlass, M.lotteDiagrid, M.lotteSteel, M.lotteSlit], burj: [M.burjGlass, M.burjDeck, M.burjTrim, M.burjSteel]
+    eiffel: [M.eiffel, M.eiffelStone, M.lmSteel], lotte: [M.lotteGlass, M.lotteCrown, M.lotteCrownGlass, M.lotteDiagrid, M.lotteSteel, M.lotteSlit], burj: [M.burjGlass, M.burjDeck, M.burjTrim, M.burjSteel]
   };
   const builders = { platform: buildOlympicPlatform, statue: buildStatue, eiffel: buildEiffel, lotte: buildLotte, burj: buildBurj };
   for (const it of LMS) {
@@ -1634,8 +1788,12 @@ export function landmarkInfo() {
 
 export function buildPlayerTower(g, H) {
   const M = S.mat;
+  // v4.3 3단계: 기둥을 수영장 바닥(FLOOR)까지 연장 + 수중 풋팅 패드 → 수면 위 부유감 제거, 풀바닥 정확 접지
+  const FLOOR = POOL.floorY;
   const px = [-2.9, -0.8], pz = [-1.25, 1.25];
-  for (const x of px) for (const z of pz) g.add(box(0.34, H, 0.34, M.steel, x, H / 2, z));
+  const legH = H - FLOOR, legCy = (H + FLOOR) / 2;
+  for (const x of px) for (const z of pz) g.add(box(0.34, legH, 0.34, M.steel, x, legCy, z));
+  g.add(box(3.9, 0.4, 3.9, M.concrete, -1.85, FLOOR + 0.2, 0));
   const levels = Math.max(1, Math.round(H / clamp(H / 26, 4, 12)));
   const bars = [];
   const yOf = (i) => (i / levels) * (H - 0.2);
