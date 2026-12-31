@@ -1,12 +1,12 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — world.js
+   스카이스크래퍼 다이빙 v4.3-s1 — world.js
    사실적 하늘 돔·태양·다층 구름·도시 지면(도로/공원/강)·수영장·5종 랜드마크·재질·조명
    ============================================================================ */
 import { TAU, clamp, lerp, smoothstep, rng, makeCanvas, LMS, CLOUD_LAYERS, POOL } from './constants.js';
 import { S, FX, SHARED, W3D, Q, C, RT, CAM, HOOKS } from './state.js';
 import { texFromCanvas, grainCanvas, heightToNormal, makeFacadeSet, labelTex, roundRectPath } from './textures.js';
 import { GFX, POST } from './gfx.js';
-import { loftGeo } from './loft.js';
+import { loftGeo, loftSample } from './loft.js';
 
 // ------------------------------------------------------------------ 재질(표준 PBR + 림/노이즈/거칠기/AO 셰이더 패치)
 export function patchStd(mat, cfg) {
@@ -149,8 +149,8 @@ export function buildLandmarkMats() {
   const T = S.tex, M = S.mat;
   M.stone = new THREE.MeshStandardMaterial({ color: 0xd8ccb9, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.45, 0.45), roughnessMap: T.concreteRough, roughness: 1.0, metalness: 0.02, envMapIntensity: 0.3 });
   patchStd(M.stone, { rim: 0.18, rimPower: 2.6, noiseAmp: 0.72, noiseScale: 0.045, aoMode: 1, flatR: 0.9 }); regNormal(M.stone, 0.45); regEnv(M.stone, 0.3);
-  M.patina = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.patinaAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.74, metalness: 0.25, envMapIntensity: 0.7 });
-  patchStd(M.patina, { rim: 0.32, rimPower: 2.4, rimColor: 0xcff5e6, noiseAmp: 0.5, noiseScale: 0.05, aoMode: 1, flatR: 0.8 }); regNormal(M.patina, 0.55); regEnv(M.patina, 0.7);
+  M.patina = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.patinaAlbedo, normalMap: T.patinaNormal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.74, metalness: 0.25, envMapIntensity: 0.7 });
+  patchStd(M.patina, { rim: 0.32, rimPower: 2.4, rimColor: 0xcff5e6, noiseAmp: 0.5, noiseScale: 0.05, aoMode: 1, flatR: 0.8 }); regNormal(M.patina, 0.5); regEnv(M.patina, 0.7);
   M.gold = new THREE.MeshStandardMaterial({ color: 0xffd267, emissive: 0xffb43a, emissiveIntensity: 1.4, roughness: 0.3, metalness: 0.7, envMapIntensity: 1.2 });
   patchStd(M.gold, { rim: 0.6, rimPower: 2.0, rimColor: 0xfff0b0, noiseAmp: 0.08, noiseScale: 0.3, aoMode: 0, flatR: 0.3 }); regEnv(M.gold, 1.2);
   M.lotteGlass = (function () {
@@ -178,8 +178,32 @@ export function buildLandmarkMats() {
   patchStd(M.lmConcrete, { rim: 0.2, rimPower: 2.6, noiseAmp: 0.84, noiseScale: 0.09, aoMode: 1, flatR: 0.93 }); regNormal(M.lmConcrete, 0.75); regEnv(M.lmConcrete, 0.35);
   M.lmBoard = new THREE.MeshStandardMaterial({ color: 0x2f7df6, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.9 });
   patchStd(M.lmBoard, { rim: 0.4, rimPower: 2.2, noiseAmp: 0.28, noiseScale: 0.9, aoMode: 0, flatR: 0.78 }); regNormal(M.lmBoard, 0.25); regEnv(M.lmBoard, 0.9);
+  // v4.3 1단계 여신상: 금속/유리 3단 불꽃(emissive) · 음각 얼굴(눈썹·눈·입술) · 정판(JULY IV MDCCLXXVI) 표면
+  M.patinaDark = new THREE.MeshStandardMaterial({ color: 0x2f6e63, roughness: 0.62, metalness: 0.3, envMapIntensity: 0.5 });
+  patchStd(M.patinaDark, { rim: 0.18, rimPower: 2.4, noiseAmp: 0.3, noiseScale: 0.5, aoMode: 0, flatR: 0.6 }); regEnv(M.patinaDark, 0.5);
+  M.flame = new THREE.MeshStandardMaterial({ color: 0xff9a2e, emissive: 0xff5a00, emissiveIntensity: 1.5, roughness: 0.25, metalness: 0.15, transparent: true, opacity: 0.82, depthWrite: false });
+  M.flameMid = new THREE.MeshStandardMaterial({ color: 0xffc24a, emissive: 0xffa020, emissiveIntensity: 1.75, roughness: 0.2, metalness: 0.1 });
+  M.flameCore = new THREE.MeshBasicMaterial({ color: 0xffe6a0, toneMapped: true });
+  M.tabletTex = (function () {
+    const cv = makeCanvas(256, 512, (g, w, h) => {
+      const rss = rng(4310);
+      g.fillStyle = '#7cc4ad'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 44; i++) { g.fillStyle = rss() < 0.5 ? 'rgba(40,110,95,0.16)' : 'rgba(190,240,215,0.14)'; g.fillRect(rss() * w, 0, 2 + rss() * 6, h); }
+      g.strokeStyle = '#e6c26a'; g.lineWidth = 14; g.strokeRect(16, 16, w - 32, h - 32);
+      g.strokeStyle = 'rgba(70,50,10,0.55)'; g.lineWidth = 3; g.strokeRect(30, 30, w - 60, h - 60);
+      g.fillStyle = '#274f48'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      let fw = 50; g.font = '700 ' + fw + 'px Georgia, "Times New Roman", serif';
+      while (g.measureText('MDCCLXXVI').width > 188 && fw > 12) { fw -= 2; g.font = '700 ' + fw + 'px Georgia, "Times New Roman", serif'; }
+      g.fillText('JULY', w / 2, h * 0.42);
+      g.fillText('IV', w / 2, h * 0.53);
+      g.fillText('MDCCLXXVI', w / 2, h * 0.635);
+    });
+    return texFromCanvas(cv, { srgb: true });
+  })();
+  M.tabletFace = new THREE.MeshStandardMaterial({ map: M.tabletTex, roughness: 0.5, metalness: 0.35, envMapIntensity: 0.7 });
+  patchStd(M.tabletFace, { rim: 0.3, rimPower: 2.4, rimColor: 0xfff0c0, noiseAmp: 0.25, noiseScale: 0.3, aoMode: 0, flatR: 0.6 }); regEnv(M.tabletFace, 0.7);
   // 랜드마크 재질은 자체 대기 원근(하늘색 페이드)을 쓰므로 three 기본 fog는 끈다
-  [M.stone, M.patina, M.gold, M.lotteGlass, M.lotteCrown, M.burjGlass, M.glassDark, M.eiffel, M.lmSteel, M.lmConcrete, M.lmBoard, M.lmGlassBand, M.lamp, M.beacon].forEach(m => { m.fog = false; });
+  [M.stone, M.patina, M.gold, M.lotteGlass, M.lotteCrown, M.burjGlass, M.glassDark, M.eiffel, M.lmSteel, M.lmConcrete, M.lmBoard, M.lmGlassBand, M.lamp, M.beacon, M.patinaDark, M.flame, M.flameMid, M.flameCore, M.tabletFace].forEach(m => { m.fog = false; });
 }
 
 // ------------------------------------------------------------------ 조명 · 하늘 · 구름
@@ -424,8 +448,16 @@ export function buildCity() {
   const cg = new THREE.Group(); cg.name = 'city'; scene.add(cg); S.cityGroup = cg;
   // v3.0 도심 지면 지도 (2400m×2400m) — 도로망·차선·횡단보도·공원·강
   // 수영장·광장(반경 102m)은 비워 두는 링 지오메트리(구멍) — 안쪽은 물/수영장이 보인다
-  const groundGeo = new THREE.RingGeometry(102, 1200, 128, 1);
+  // v4.3 1단계: 도심 지면 지도 반지름 1200m → 1800m 확장 — 부르즈 할리파(원점거리 1,341m)가 지면 밖 허공에 뜨지 않고 도심 지면 위에 접지
+  //   텍스처(2400m 스팬)는 UV 를 1200/1800 로 되돌려 타일링하므로 근중경 블록/도로 스케일은 그대로 유지된다
+  const GROUND_R = 1800;
+  const groundGeo = new THREE.RingGeometry(102, GROUND_R, 160, 1);
   groundGeo.rotateX(-Math.PI / 2);
+  {
+    const uv = groundGeo.attributes.uv, k = 1200 / GROUND_R;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * k, 0.5 + (uv.getY(i) - 0.5) * k);
+    uv.needsUpdate = true;
+  }
   const ground = new THREE.Mesh(groundGeo, S.mat.groundCity);
   ground.position.set(POOL.cx, 0.2, 0);
   cg.add(ground);
@@ -869,12 +901,85 @@ export function buildOlympicPlatform(g, it) {
   landmarkMesh(G, new THREE.BoxGeometry(0.9, 10, 1.4), M.lmSteel, -3.6, 5, -2.6);
 }
 
+// ------------------------------------------------------------------ v4.3 1단계: 여신상 조형 헬퍼
+// 로프트 표면 위의 점 — phi: 0 = 정면(+z), +phi → +x(여신의 왼쪽) 방향 아지무스
+function loftSurfPoint(rows, e, y, phi, off) {
+  let lo = 0, hi = rows.length - 1;
+  if (y <= rows[0][0]) { lo = 0; hi = 1; y = rows[0][0]; }
+  else if (y >= rows[hi][0]) { lo = hi - 1; hi = rows.length - 1; y = rows[hi][0]; }
+  else { while (hi - lo > 1) { const m = (lo + hi) >> 1; if (rows[m][0] <= y) lo = m; else hi = m; } }
+  const t = clamp((y - rows[lo][0]) / Math.max(1e-6, rows[hi][0] - rows[lo][0]), 0, 1);
+  const rx = lerp(rows[lo][1], rows[hi][1], t) + off, rz = lerp(rows[lo][2], rows[hi][2], t) + off;
+  const ox = lerp(rows[lo][3] || 0, rows[hi][3] || 0, t), oz = lerp(rows[lo][4] || 0, rows[hi][4] || 0, t);
+  const sn = Math.sin(phi), cs = Math.cos(phi);
+  return new THREE.Vector3(
+    ox + rx * Math.sign(sn) * Math.pow(Math.abs(sn), 2 / e),
+    y,
+    oz + rz * Math.sign(cs) * Math.pow(Math.abs(cs), 2 / e)
+  );
+}
+
+// 원통 이음매 없는 테이퍼 튜브(팔·주름·토가 띠·손가락) — CatmullRom 경로 + 프레넬 프레임 + 양 끝 캡
+function taperTube(parent, pts, rads, radial, mat) {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+  const M2 = Math.max(10, pts.length * 6), N = radial || 10;
+  const fr = curve.computeFrenetFrames(M2, false);
+  const pos = [], uv = [], idx = [];
+  const rAt = (t) => {
+    const u = t * (rads.length - 1), i = Math.min(rads.length - 2, Math.floor(u)), f = u - i;
+    return lerp(rads[i], rads[i + 1], f);
+  };
+  for (let i = 0; i <= M2; i++) {
+    const t = i / M2, p = curve.getPointAt(t), rr = Math.max(0.02, rAt(t));
+    const n = fr.normals[i], b = fr.binormals[i];
+    for (let j = 0; j < N; j++) {
+      const a = j / N * TAU, ca = Math.cos(a) * rr, sa = Math.sin(a) * rr;
+      pos.push(p.x + n.x * ca + b.x * sa, p.y + n.y * ca + b.y * sa, p.z + n.z * ca + b.z * sa);
+      uv.push((j / N) * 4, t * 6);
+    }
+  }
+  for (let i = 0; i < M2; i++) for (let j = 0; j < N; j++) {
+    const a = i * N + j, b = i * N + (j + 1) % N, c = (i + 1) * N + j, d = (i + 1) * N + (j + 1) % N;
+    idx.push(a, c, b, b, c, d);
+  }
+  const capAt = (i, end) => {
+    const ci = pos.length / 3, p = curve.getPointAt(i / M2);
+    pos.push(p.x, p.y, p.z); uv.push(0.5, 0.5);
+    for (let j = 0; j < N; j++) { const a = i * N + j, b = i * N + (j + 1) % N; if (end) idx.push(ci, b, a); else idx.push(ci, a, b); }
+  };
+  capAt(0, false); capAt(M2, true);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(own(g), mat); m.frustumCulled = false;
+  parent.add(m);
+  return m;
+}
+
+// 지오메트리 UV 타일 배율(노멀맵 늘어짐·가로줄 무늬 방지)
+function uvScale(geo, su, sv) {
+  const uv = geo.attributes.uv;
+  if (uv) for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+  return geo;
+}
+
+function ellipsoid(parent, mat, x, y, z, sx, sy, sz, seg) {
+  const s = seg || 14;
+  const m = landmarkMesh(parent, new THREE.SphereGeometry(1, s, Math.max(8, s - 2)), mat, x, y, z);
+  m.scale.set(sx, sy, sz);
+  return m;
+}
+
 export function buildStatue(g, it) {
   const M = S.mat, G = new THREE.Group();
   G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  // ── ① 별 요새 기단 — 11각, 골짜기 내접 반지름 20m (받침대 collar 18.45m 가 안쪽에서 매끈히 접합)
   const star = new THREE.Shape(); const NST = 11;
   for (let i = 0; i < NST * 2; i++) {
-    const a = i / (NST * 2) * TAU, r = (i % 2 === 0) ? 34 : 19;
+    const a = i / (NST * 2) * TAU, r = (i % 2 === 0) ? 34 : 20;
     const px = Math.cos(a) * r, pz = Math.sin(a) * r;
     if (i === 0) star.moveTo(px, pz); else star.lineTo(px, pz);
   }
@@ -882,38 +987,180 @@ export function buildStatue(g, it) {
   const fortGeo = new THREE.ExtrudeGeometry(star, { depth: 7, bevelEnabled: false });
   fortGeo.rotateX(-Math.PI / 2);
   landmarkMesh(G, fortGeo, M.stone);
+
+  // ── ② 받침대 — 하나의 매끄러운 로프트(기단 몰딩 · 몸통 · 상단 코니스) + collar(반지름 18.45m ≤ 18.5m)
   const ped = [
-    [7, 20.5, 20.5, 0, 0], [9.5, 19.5, 19.5, 0, 0], [12, 18.6, 18.6, 0, 0],
-    [28, 15.6, 15.6, 0, 0], [35, 14.6, 14.6, 0, 0], [37.5, 16.0, 16.0, 0, 0], [39.2, 16.2, 16.2, 0, 0], [40.2, 13.0, 13.0, 0, 0]
+    [7.0, 17.8, 17.8, 0, 0], [8.6, 17.8, 17.8, 0, 0], [9.6, 17.5, 17.5, 0, 0],
+    [13.5, 16.85, 16.85, 0, 0], [18.0, 16.2, 16.2, 0, 0], [24.0, 15.6, 15.6, 0, 0], [30.0, 15.2, 15.2, 0, 0],
+    [35.5, 14.9, 14.9, 0, 0], [37.2, 15.3, 15.3, 0, 0], [38.3, 15.9, 15.9, 0, 0], [39.4, 15.9, 15.9, 0, 0], [40.2, 15.0, 15.0, 0, 0]
   ];
-  landmarkMesh(G, loftGeo(ped, 16, 16, { e: 3.4 }), M.stone);
+  landmarkMesh(G, loftGeo(ped, 28, 24, { e: 2.0, uvU: 8, uvV: 2.6 }), M.stone).name = 'statue_ped';
+  landmarkMesh(G, new THREE.CylinderGeometry(18.45, 18.45, 1.7, 30), M.stone, 0, 7.85, 0).name = 'statue_collar';   // collar — 별 요새 골짜기(20m) 안쪽 · 별 요새 상면(y7)에 턱 없이 접합
+  landmarkMesh(G, new THREE.CylinderGeometry(15.95, 15.95, 0.9, 30), M.stone, 0, 39.45, 0);   // 상단 코니스 띠
+
+  // ── ③ 로브 — 14키 매끄러운 드레이프(수평 이음 홈 제거) · 횃불 쪽 어깨가 높고 기울어진 비대칭
+  const RE = 2.05;
   const robe = [
-    [40.2, 10.6, 9.2, 0, 0], [43, 12.4, 10.2, 0, 0], [50, 11.0, 9.4, 0.3, 0], [58, 9.0, 8.2, 0.4, 0],
-    [64, 8.0, 7.6, 0.2, 0], [69, 8.9, 8.6, 0, 0], [73.5, 7.4, 7.2, 0, 0], [76.2, 3.6, 3.4, 0.2, 0]
+    [40.2, 11.3, 9.4, 0, 0], [42.6, 11.65, 9.65, 0, 0], [46.0, 10.8, 8.9, 0.1, 0], [50.0, 9.8, 8.1, 0.2, 0],
+    [54.5, 8.6, 7.2, 0.3, 0], [58.5, 7.6, 6.4, 0.3, 0], [62.5, 6.9, 5.9, 0.3, 0.05], [66.0, 6.8, 5.8, 0.2, 0.05],
+    [69.2, 7.3, 6.0, 0.0, 0], [72.2, 7.4, 5.9, -0.25, 0], [74.6, 6.1, 5.0, -0.4, 0], [76.0, 4.0, 3.6, -0.2, 0.05],
+    [76.9, 2.9, 2.9, 0, 0.12], [77.5, 2.45, 2.45, 0, 0.15]
   ];
-  landmarkMesh(G, loftGeo(robe, 18, 22, { e: 2.2 }), M.patina);
-  const head = landmarkMesh(G, new THREE.SphereGeometry(3.4, 18, 14), M.patina, 0.2, 79.6, 0); head.scale.set(0.95, 1.12, 0.9);
-  landmarkMesh(G, new THREE.CylinderGeometry(3.5, 3.6, 1.2, 18), M.patina, 0.2, 82.4, 0);
-  for (let k = -3; k <= 3; k++) {
-    const a = k * 0.30;
-    const ray = landmarkMesh(G, new THREE.ConeGeometry(0.55, 6.0 - Math.abs(k) * 0.35, 6), M.patina, 0.2 + Math.sin(a) * 4.6, 84.0 + Math.cos(a) * 4.4, 0.6);
-    ray.rotation.z = -a; ray.rotation.x = -0.12;
+  const RR = loftSample(robe, 180);
+  landmarkMesh(G, loftGeo(robe, 36, 28, { e: RE, uvU: 6, uvV: 2.2 }), M.patina).name = 'statue_robe';
+
+  //   앞면 그리스 드레이프 리브(주름) — 로브 표면에 반쯤 박힌 세로 골 7줄
+  const ribSpec = [[-0.98, 41.2, 62.5, 0.92], [-0.66, 41.0, 67.0, 0.8], [-0.35, 41.0, 69.5, 0.72], [-0.04, 41.0, 63.0, 0.62],
+                   [0.27, 41.0, 68.2, 0.74], [0.58, 41.0, 64.5, 0.8], [0.9, 41.2, 61.0, 0.9]];
+  for (const rb of ribSpec) {
+    const pts = [], rads = [];
+    const n = 8;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, y = lerp(rb[1], rb[2], t);
+      pts.push(loftSurfPoint(RR, RE, y, rb[0], 0.04));
+      rads.push(0.14 + rb[3] * Math.sin(Math.PI * Math.pow(t, 0.8)));
+    }
+    taperTube(G, pts, rads, 8, M.patina);
   }
-  const shR = new THREE.Vector3(-5.6, 72.5, 0.5), elR = new THREE.Vector3(-7.6, 80.5, 1.0), haR = new THREE.Vector3(-8.4, 87.2, 1.2);
-  barBetween(G, shR, elR, 2.0, 1.5, M.patina, 10);
-  barBetween(G, elR, haR, 1.4, 1.0, M.patina, 10);
-  const sleeve = landmarkMesh(G, new THREE.ConeGeometry(2.6, 9.5, 10, 1, true), M.patina, -6.6, 77.8, 0.8); sleeve.rotation.z = -0.28;
-  landmarkMesh(G, new THREE.CylinderGeometry(1.7, 0.8, 1.4, 12), M.patina, -8.45, 88.5, 1.2);
-  landmarkMesh(G, new THREE.ConeGeometry(1.25, 3.6, 10), M.gold, -8.5, 91.2, 1.2);
-  const shL = new THREE.Vector3(5.4, 72.0, 0.3), elL = new THREE.Vector3(6.4, 65.5, 0.8), haL = new THREE.Vector3(4.9, 60.6, 1.2);
-  barBetween(G, shL, elL, 1.9, 1.4, M.patina, 10);
-  barBetween(G, elL, haL, 1.3, 1.0, M.patina, 10);
-  const tablet = landmarkMesh(G, new THREE.BoxGeometry(2.4, 7.6, 1.3), M.patina, 4.8, 59.4, 1.3); tablet.rotation.z = 0.16; tablet.rotation.y = 0.2;
-  landmarkMesh(G, new THREE.CylinderGeometry(20.8, 21.2, 1.4, 22), M.stone, 0, 7.4, 0);
-  landmarkMesh(G, new THREE.CylinderGeometry(19.6, 19.8, 1.2, 22), M.stone, 0, 12.2, 0);
-  landmarkMesh(G, new THREE.CylinderGeometry(16.2, 16.6, 1.2, 22), M.stone, 0, 28.4, 0);
-  landmarkMesh(G, new THREE.CylinderGeometry(16.8, 16.8, 1.1, 22), M.stone, 0, 37.9, 0);
-  landmarkMesh(G, new THREE.SphereGeometry(1.35, 10, 8), M.lamp, -8.5, 92.3, 1.2);
+  //   대각선 스톨라(토가) 띠 — 오른 어깨(횃불 쪽) → 왼쪽 허리로 흐르는 사선 주름
+  {
+    const path = [[71.6, -0.95], [68.6, -0.58], [65.2, -0.2], [61.6, 0.2], [57.6, 0.58], [53.8, 0.9], [50.2, 1.18]];
+    const pts = path.map(p => loftSurfPoint(RR, RE, p[0], p[1], 0.02));
+    taperTube(G, pts, [0.55, 1.0, 1.12, 1.15, 1.1, 0.95, 0.55], 10, M.patina);
+  }
+  //   뒷면: 망토 매듭선(가로) · 중앙 세로 주름 · 허리 매듭 · 양옆 클로크 주름
+  {
+    const line = [[70.6, 2.12], [69.2, 2.5], [67.6, 2.86], [66.8, Math.PI], [67.6, 3.43], [69.2, 3.78], [70.6, 4.16]];
+    const pts = line.map(p => loftSurfPoint(RR, RE, p[0], p[1], 0.02));
+    taperTube(G, pts, [0.5, 0.85, 0.92, 0.95, 0.92, 0.85, 0.5], 9, M.patina);
+  }
+  {
+    const pts = [], rads = [];
+    for (let i = 0; i <= 8; i++) { const t = i / 8, y = lerp(42.0, 74.0, t); pts.push(loftSurfPoint(RR, RE, y, Math.PI, 0.05)); rads.push(0.2 + 0.55 * Math.sin(Math.PI * Math.pow(t, 0.7))); }
+    taperTube(G, pts, rads, 8, M.patina);
+  }
+  for (const ph of [Math.PI - 0.5, Math.PI + 0.5]) {
+    const pts = [], rads = [];
+    for (let i = 0; i <= 7; i++) { const t = i / 7, y = lerp(44.0, 69.0, t); pts.push(loftSurfPoint(RR, RE, y, ph, 0.04)); rads.push(0.15 + 0.5 * Math.sin(Math.PI * Math.pow(t, 0.8))); }
+    taperTube(G, pts, rads, 8, M.patina);
+  }
+  {
+    const knot = loftSurfPoint(RR, RE, 64.0, Math.PI, 0.35);
+    ellipsoid(G, M.patina, knot.x, knot.y, knot.z, 1.9, 1.3, 0.95, 12);        // 뒷허리 망토 매듭
+  }
+  //   어깨 비대칭 — 오른 어깨(횃불 쪽)가 더 높고 크게 솟음
+  ellipsoid(G, M.patina, -4.9, 73.5, 0.05, 2.7, 2.25, 3.05, 16);
+  ellipsoid(G, M.patina, 5.1, 72.1, 0.1, 2.55, 2.0, 2.85, 16);
+
+  // ── ④ 목 · 얼굴 · 머리카락 — 구+원통 뚜껑 대신 턱·코·이마·볼이 드러나는 조형(정면/후면 구분)
+  landmarkMesh(G, loftGeo([[77.2, 2.55, 2.55, 0, 0.14], [78.3, 2.15, 2.2, 0, 0.2], [79.3, 2.3, 2.4, 0, 0.18]], 8, 16, { e: 2.0, uvU: 2, uvV: 1.2 }), M.patina);
+  const HE = 2.1;
+  const headKeys = [
+    [78.6, 1.6, 1.8, 0, 0.25], [79.1, 2.2, 2.5, 0, 0.45], [79.8, 2.75, 3.05, 0, 0.42], [80.7, 3.15, 3.45, 0, 0.35],
+    [81.6, 3.35, 3.55, 0, 0.25], [82.4, 3.2, 3.4, 0, 0.12], [83.0, 2.85, 3.05, 0, 0.02], [83.45, 2.25, 2.45, 0, -0.08], [83.75, 1.25, 1.45, 0, -0.12]
+  ];
+  landmarkMesh(G, loftGeo(headKeys, 26, 24, { e: HE, uvU: 2, uvV: 1.5 }), M.patina).name = 'statue_head';
+  const HR = loftSample(headKeys, 120);
+  //   코 · 콧방울
+  taperTube(G, [V3(0, 82.32, 3.36), V3(0, 81.92, 3.96), V3(0, 81.35, 4.14), V3(0, 80.98, 3.86)], [0.3, 0.42, 0.52, 0.5], 8, M.patina);
+  //   눈썹 · 눈 · 입술 · 턱
+  {   // 눈썹 융기 — 얼굴 표면을 따라 흐르는 부조
+    const pts = [];
+    for (let i = 0; i <= 6; i++) { const ph = lerp(-0.62, 0.62, i / 6); const yy = 82.02 + 0.07 * Math.cos(ph * 2.4); pts.push(loftSurfPoint(HR, HE, yy, ph, 0.02)); }
+    taperTube(G, pts, [0.1, 0.2, 0.24, 0.24, 0.24, 0.2, 0.1], 6, M.patina);
+  }
+  for (const sx of [-1, 1]) ellipsoid(G, M.patinaDark, sx * 0.84, 81.56, 3.82, 0.35, 0.14, 0.1, 8);
+  ellipsoid(G, M.patina, 0, 80.5, 3.84, 0.56, 0.14, 0.24, 8);        // 윗입술
+  ellipsoid(G, M.patina, 0, 80.26, 3.82, 0.48, 0.15, 0.24, 8);       // 아랫입술
+  ellipsoid(G, M.patinaDark, 0, 80.38, 3.93, 0.52, 0.05, 0.1, 6);    // 입술 사이 음각
+  ellipsoid(G, M.patina, 0, 79.68, 3.14, 0.86, 0.38, 0.4, 10);
+  //   머리카락 — 양옆 머리결 · 뒤통수 머리 뭉치 · 번(bun) · 이마 경계선
+  for (const sx of [-1, 1]) {
+    ellipsoid(G, M.patina, sx * 2.62, 81.25, -0.6, 0.82, 1.9, 2.05, 12);
+    taperTube(G, [V3(sx * 3.25, 82.3, 0.55), V3(sx * 3.42, 81.2, -0.5), V3(sx * 3.1, 80.2, -1.6)], [0.22, 0.36, 0.18], 6, M.patina);
+    taperTube(G, [V3(sx * 3.1, 81.9, 0.95), V3(sx * 3.32, 80.8, -0.05), V3(sx * 2.95, 79.8, -1.3)], [0.2, 0.32, 0.16], 6, M.patina);
+  }
+  ellipsoid(G, M.patina, 0, 80.55, -2.75, 2.65, 2.7, 1.7, 14);
+  ellipsoid(G, M.patina, 0, 78.95, -3.1, 1.5, 1.3, 1.15, 12);
+  {
+    const pts = [];
+    for (let i = 0; i <= 6; i++) { const ph = lerp(-1.2, 1.2, i / 6); pts.push(loftSurfPoint(HR, HE, 82.75, ph, 0.12)); }
+    taperTube(G, pts, [0.16, 0.3, 0.34, 0.34, 0.34, 0.3, 0.16], 6, M.patina);
+  }
+
+  // ── ⑤ 왕관 — 관 밴드 상면 y=83.35 에 7개 광선(중앙 최장)을 원호 ±64°(128°) 3D 로 밀착
+  const BAND_TOP = 83.35;
+  landmarkMesh(G, uvScale(new THREE.CylinderGeometry(3.85, 3.6, 1.0, 28), 4, 1), M.patina, 0, BAND_TOP - 0.5, 0.05).name = 'statue_crownBand';
+  const bandRim = landmarkMesh(G, uvScale(new THREE.TorusGeometry(3.66, 0.24, 6, 28), 6, 1), M.patina, 0, 82.44, 0.05); bandRim.rotation.x = Math.PI / 2;
+  const raySpec = [[-1.118, 3.5], [-0.746, 3.9], [-0.373, 4.25], [0, 4.55], [0.373, 4.25], [0.746, 3.9], [1.118, 3.5]];
+  for (let ri = 0; ri < raySpec.length; ri++) {
+    const phi = raySpec[ri][0], hgt = raySpec[ri][1];
+    const out = V3(Math.sin(phi), 0, Math.cos(phi));
+    const rB = 3.45;
+    const coneGeo = uvScale(new THREE.ConeGeometry(0.62, hgt, 8), 2, Math.max(1.5, hgt / 1.6)); coneGeo.translate(0, hgt / 2, 0);
+    const dir = V3(out.x * Math.sin(0.42), Math.cos(0.42), out.z * Math.sin(0.42)).normalize();
+    const ray = landmarkMesh(G, coneGeo, M.patina, out.x * rB, BAND_TOP - 0.03, 0.05 + out.z * rB);
+    ray.quaternion.setFromUnitVectors(V3(0, 1, 0), dir);
+    ray.name = 'statue_ray_' + ri;
+  }
+
+  // ── ⑥ 오른팔(횃불) — 이음매 없는 타퍼 튜브 · 짧은 커프스(깔때기 소매 제거) · 손가락 · 3단 불꽃
+  {
+    const pts = [V3(-5.2, 72.4, 0.15), V3(-6.5, 75.6, 0.6), V3(-8.0, 79.8, 1.0), V3(-8.62, 83.6, 1.2), V3(-8.85, 86.3, 1.32)];
+    taperTube(G, pts, [2.3, 2.0, 1.62, 1.42, 1.15], 12, M.patina).name = 'statue_armR';
+    const cd = V3(6.5 - 5.2, 75.6 - 72.4, 0.6 - 0.15).normalize();
+    const cuff = landmarkMesh(G, uvScale(new THREE.CylinderGeometry(2.3, 2.85, 1.7, 18), 4, 1), M.patina, -5.2 + cd.x * 1.15, 72.4 + cd.y * 1.15, 0.15 + cd.z * 1.15);
+    cuff.quaternion.setFromUnitVectors(V3(0, 1, 0), cd);
+    const cr = landmarkMesh(G, uvScale(new THREE.TorusGeometry(2.32, 0.2, 6, 20), 6, 1), M.patina, -5.2 + cd.x * 2.0, 72.4 + cd.y * 2.0, 0.15 + cd.z * 2.0);
+    cr.quaternion.setFromUnitVectors(V3(0, 0, 1), cd);
+    // 손: 손바닥(팔 바깥쪽) + 손가락 4개가 자루를 감쌈 + 엄지
+    ellipsoid(G, M.patina, -9.62, 86.82, 1.32, 0.82, 1.1, 1.18, 12);
+    for (let k = 0; k < 4; k++) {
+      const fg = uvScale(new THREE.TorusGeometry(0.95, 0.3, 6, 12, Math.PI + 0.22), 2, 1);
+      fg.rotateX(Math.PI / 2);
+      landmarkMesh(G, fg, M.patina, -8.85, 87.55 - k * 0.42, 1.32);
+    }
+    const thg = uvScale(new THREE.TorusGeometry(0.98, 0.32, 6, 10, 0.95), 2, 1);
+    thg.rotateX(Math.PI / 2); thg.rotateY(2.3);
+    landmarkMesh(G, thg, M.patina, -8.85, 87.95, 1.32);
+    // 자루 · 금장 링 · 횃불 컵(발코니)
+    taperTube(G, [V3(-8.85, 85.5, 1.32), V3(-8.85, 87.4, 1.32), V3(-8.85, 88.55, 1.32)], [0.62, 0.66, 0.78], 10, M.patina);
+    ellipsoid(G, M.patina, -8.85, 85.45, 1.32, 0.72, 0.32, 0.72, 10);
+    const ringB = landmarkMesh(G, new THREE.TorusGeometry(0.74, 0.1, 6, 18), M.gold, -8.85, 85.7, 1.32); ringB.rotation.x = Math.PI / 2;
+    const cup = [[88.45, 0.74, 0.74, 0, 0], [88.8, 0.95, 0.95, 0, 0], [89.12, 1.35, 1.35, 0, 0], [89.42, 1.68, 1.68, 0, 0], [89.62, 1.86, 1.86, 0, 0]];
+    landmarkMesh(G, loftGeo(cup, 12, 18, { e: 2.0, uvU: 3, uvV: 0.8 }), M.patina, -8.85, 0, 1.32);
+    const rimT = landmarkMesh(G, new THREE.TorusGeometry(1.86, 0.15, 6, 22), M.gold, -8.85, 89.64, 1.32); rimT.rotation.x = Math.PI / 2;
+    const ringG = landmarkMesh(G, new THREE.TorusGeometry(0.86, 0.13, 6, 18), M.gold, -8.85, 88.32, 1.32); ringG.rotation.x = Math.PI / 2;
+    // 3단 불꽃 콘(금속/유리 emissive) — 밝은 크림 전구(M.lamp) 제거
+    landmarkMesh(G, new THREE.ConeGeometry(1.78, 3.4, 12), M.flame, -8.85, 91.3, 1.32).name = 'statue_flameOuter';       // 외피(반투명 주황) 89.6→93.0
+    landmarkMesh(G, new THREE.ConeGeometry(1.14, 2.85, 10), M.flameMid, -8.85, 91.425, 1.32).name = 'statue_flameMid'; // 중간(노랑) 90.0→92.85
+    landmarkMesh(G, new THREE.ConeGeometry(0.58, 2.0, 8), M.flameCore, -8.85, 91.85, 1.32).name = 'statue_flameCore';   // 심지(백열) 90.85→92.85
+  }
+
+  // ── ⑦ 왼팔 · 정판(책) — 로브 밖으로 완전히 꺼내 정면·측면·3/4 어디서나 보이게
+  {
+    const pts = [V3(6.2, 72.0, 0.15), V3(8.6, 69.4, 0.75), V3(10.2, 66.0, 1.15), V3(10.4, 64.0, 2.2), V3(9.95, 62.55, 3.45)];
+    taperTube(G, pts, [2.05, 1.75, 1.5, 1.3, 1.05], 12, M.patina).name = 'statue_armL';
+    const cd = V3(8.6 - 6.2, 69.4 - 72.0, 0.75 - 0.15).normalize();
+    const cuff = landmarkMesh(G, uvScale(new THREE.CylinderGeometry(2.05, 2.6, 1.55, 18), 4, 1), M.patina, 6.2 + cd.x * 1.05, 72.0 + cd.y * 1.05, 0.15 + cd.z * 1.05);
+    cuff.quaternion.setFromUnitVectors(V3(0, 1, 0), cd);
+    ellipsoid(G, M.patina, 9.9, 62.3, 3.7, 1.1, 1.05, 1.05, 12);
+  }
+  //   정판(책): 2.4 × 7.8 × 1.2 · 중심 (9.4, 59.6, 3.3) · 회전 배치 — 최근접 모서리까지 로브 표면 밖
+  const TG = new THREE.Group();
+  TG.position.set(9.4, 59.6, 3.3); TG.rotation.set(0, 0.42, 0.12);
+  G.add(TG);
+  landmarkMesh(TG, uvScale(new THREE.BoxGeometry(2.4, 7.8, 1.2), 1.5, 3), M.patina).name = 'statue_tablet';
+  landmarkMesh(TG, new THREE.PlaneGeometry(2.16, 7.5), M.tabletFace, 0, 0, 0.605).name = 'statue_tabletFace';
+  for (const yy of [-3.95, 3.95]) landmarkMesh(TG, new THREE.BoxGeometry(2.52, 0.16, 1.32), M.gold, 0, yy, 0);
+  for (const xx of [-1.26, 1.26]) landmarkMesh(TG, new THREE.BoxGeometry(0.16, 7.94, 1.32), M.gold, xx, 0, 0);
+  //   왼손 — 정판 앞면 윗부분을 짚는 손바닥 + 손가락 4개 + 엄지 (정판 그룹 로컬 좌표)
+  ellipsoid(TG, M.patina, 0.05, 3.08, 1.08, 0.9, 1.0, 0.55, 12);
+  for (let k = 0; k < 4; k++) {
+    const fx = 0.54 - k * 0.36;
+    taperTube(TG, [V3(fx, 2.95, 0.86), V3(fx - 0.05, 3.42, 0.78), V3(fx - 0.1, 3.84, 0.66)], [0.23, 0.29, 0.19], 6, M.patina);
+  }
+  taperTube(TG, [V3(0.76, 2.72, 0.92), V3(0.98, 3.12, 0.84), V3(0.98, 3.52, 0.7)], [0.25, 0.3, 0.19], 6, M.patina);
 }
 
 export function buildEiffel(g, it) {
@@ -1040,7 +1287,8 @@ export function yShape(L, w) {
 }
 export function buildBurj(g, it) {
   const M = S.mat, G = new THREE.Group();
-  G.position.set(it.x, 0.3, it.z); G.rotation.y = it.yaw; g.add(G);
+  // v4.3 1단계: 부르즈 할리파는 도심 지면(원점거리 1,341m < 지면 반지름 1,800m) 위에 접지 — 발밑을 지면 높이(y=0.2)에 맞춰 틈 0
+  G.position.set(it.x, 0.205, it.z); G.rotation.y = it.yaw; G.name = 'burj'; g.add(G);
   const tiers = [[170, 45, 13], [260, 39, 12], [345, 33, 11], [420, 27, 10], [480, 21, 9], [525, 15.5, 8], [560, 10.5, 7], [585, 6.2, 5.2]];
   let y0 = 0;
   for (const t of tiers) {
@@ -1067,7 +1315,7 @@ export function buildLandmarks() {
   S.lmExtras = [];
   const M = S.mat;
   const matMap = {
-    platform: [M.lmConcrete, M.lmBoard, M.lmSteel], statue: [M.stone, M.patina, M.gold],
+    platform: [M.lmConcrete, M.lmBoard, M.lmSteel], statue: [M.stone, M.patina, M.patinaDark, M.gold, M.flame, M.flameMid, M.tabletFace],
     eiffel: [M.eiffel, M.lmSteel], lotte: [M.lotteGlass, M.lotteCrown, M.glassDark], burj: [M.burjGlass, M.lmSteel]
   };
   const builders = { platform: buildOlympicPlatform, statue: buildStatue, eiffel: buildEiffel, lotte: buildLotte, burj: buildBurj };

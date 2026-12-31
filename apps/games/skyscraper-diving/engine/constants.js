@@ -76,7 +76,7 @@ export const SOUND_STORE_KEY = 'skyscraper-diving-sound-v1';
 export const GFX_STORE_KEY = 'skyscraper-diving-gfx-v1';
 export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
-export const APP_VERSION = 'v4.2';
+export const APP_VERSION = 'v4.3-s1';
 
 // ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)
 // 시뮬레이션 낙하 높이 1,500m(3D 미터 그대로 사용) = 표시 고도 100,000m(100km)에서 0m까지 압축 매핑.

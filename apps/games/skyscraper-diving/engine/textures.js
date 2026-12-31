@@ -185,7 +185,7 @@ function makeCityGround() {
     grainCanvas(g, w, h, 4, 8080);
   });
   const t = texFromCanvas(cv, { srgb: true });
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;   // v4.3: 지면 반지름 1800m 확장에 맞춰 2400m 타일 반복
   t.anisotropy = Math.min(8, RT.renderer.capabilities.getMaxAnisotropy());
   return t;
 }
@@ -695,6 +695,15 @@ export function buildTextures() {
       for (let i = 0; i < 600; i++) { const v = rss() < 0.5 ? 235 : 40; g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.05)'; g.fillRect(rss() * w, rss() * h, 3, 3); }
     });
     return texFromCanvas(cv, { srgb: true });
+  })();
+  // v4.3 1단계: 여신상 녹청 전용 노멀 — 콘크리트 거푸집 가로줄(concreteNormal)을 쓰면 로브·팔에 수평 이음 홈처럼 줄무늬가 생기므로 부드러운 녹청 결만
+  T.patinaNormal = (function () {
+    const cv = makeCanvas(128, 128, (g, w, h) => {
+      const rss = rng(6022);
+      g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 900; i++) { const v = 114 + Math.floor(rss() * 28); g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.5)'; const s = 1 + rss() * 3; g.beginPath(); g.ellipse(rss() * w, rss() * h, s, s * 0.5, 0, 0, TAU); g.fill(); }
+    });
+    return heightToNormal(cv, 0.5);
   })();
   T.markers = {};
   S.tex = T;
