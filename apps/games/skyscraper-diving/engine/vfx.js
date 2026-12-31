@@ -535,7 +535,9 @@ export function updateAirCut(dt) {
           const ageK = Math.pow(age, 1.25);
           // 위로 휘감기며 흩어지는 흔들림(사인 웨이브)
           const wob = Math.sin(tNow * 16 + k * 0.8 + i * 1.7) * 0.03 * (1 - age) * (0.5 + speedK);
-          const width = (0.022 + 0.085 * speedK) * (0.35 + 0.95 * (1 - age)) * (k === 0 ? 0.35 : 1);
+          // v4.6: 팔을 벌리면(armSpread→1) 손끝 슬립스트림 리본도 따라 넓어진다
+          const armK = 1 + 0.75 * clamp((game.diver && game.diver.armSpread) || 0, 0, 1);
+          const width = (0.022 + 0.085 * speedK) * (0.35 + 0.95 * (1 - age)) * (k === 0 ? 0.35 : 1) * armK;
           const px = p.x + sx * width, py = p.y + sy * width + wob, pz = p.z + sz * width;
           const qx = p.x - sx * width, qy = p.y - sy * width + wob, qz = p.z - sz * width;
           const o = vidx * 3;

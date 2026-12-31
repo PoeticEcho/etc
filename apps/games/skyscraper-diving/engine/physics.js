@@ -4,7 +4,7 @@
    + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
    + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 import { updateRecords, recordsText } from './records.js';
 
@@ -16,7 +16,7 @@ export let game = {
   cameraMode: 'auto',
   spaceMode: false,             // v4.0 히든 우주 모드
   // v4.4 제자리 점프(스프링보드 반동 타이밍) 상태
-  spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 },
+  spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 },
   space: { heat: 0, maxMach: 0, sonicDone: false, charred: false, steam: null, spins: 0 },
   rings: { list: [], combo: 0, best: 0, bonus: 0, passed: 0, total: 0 },
 
@@ -32,6 +32,7 @@ export let game = {
     direction: 1,
     maxDepth: 0, // 최대 수심 기록용
     spinDir: 1, holdT: 0, wasTouch: false, tapPulse: 0, taps: 0, spinTotal: 0,
+    armSpread: 0, // v4.6: 0=양팔 몸에 딱 붙인 유선형(I ×1.0) ↔ 1=양팔 수평 대자(I ×2.6) — L = I·ω
     yaw: 0        // 수면 부상 후 카메라 정면 응시용
   },
 
@@ -106,10 +107,11 @@ export function resetGame(fullReset = true) {
   game.diver.poseFactor = 0;
   game.diver.maxDepth = 0;
   game.diver.spinDir = 1; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0; game.diver.spinTotal = 0;
+  game.diver.armSpread = 0;
   game.diver.yaw = 0;
   game.diveClock = 0;
   // v4.4 제자리 점프 상태 초기화
-  Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 });
+  Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0 });
   // v4.0 우주 상태·링 초기화
   game.space.heat = 0; game.space.maxMach = 0; game.space.sonicDone = false; game.space.charred = false; game.space.steam = null; game.space.spins = 0;
   game.rings.combo = 0; game.rings.best = 0; game.rings.bonus = 0; game.rings.passed = 0; game.rings.total = 0;
@@ -148,7 +150,7 @@ export function startDive(opts) {
   if (game.state !== 'ready') return;
   if (opts && opts.skipSpring) { beginLaunch(0, 'miss', true); return; }
   const sp = game.spring;
-  sp.active = true; sp.skipped = false; sp.stage = 0; sp.t = 0; sp.needle = 0; sp.grades = [];
+  sp.active = true; sp.skipped = false; sp.stage = 0; sp.t = 0; sp.needle = 0; sp.roundTrip = 1; sp.guardBlocked = 0; sp.grades = [];
   sp.bonus = 0; sp.grade = 'miss'; sp.launched = false; sp.done = false; sp.dip = 0; sp.kick = 0;
   sp.lastGrade = null; sp.lastGradeLife = 0; sp.lastBonus = 0; sp.ringShown = 0;
   game.state = 'spring';
@@ -177,7 +179,7 @@ function resolveSpringStage(grade) {
   if (HOOKS.audioSpringHit) { try { HOOKS.audioSpringHit(grade, sp.stage); } catch (e) {} }
   if (HOOKS.onSpringHit) { try { HOOKS.onSpringHit(grade, sp.stage); } catch (e) {} }
   if (sp.stage < SPRING.stages - 1) {
-    sp.stage++; sp.t = 0; sp.needle = 0;
+    sp.stage++; sp.t = 0; sp.needle = 0; sp.roundTrip = 1;
     if (HOOKS.audioSpringStart) { try { HOOKS.audioSpringStart(sp.stage); } catch (e) {} }
     return { grade, stage: sp.stage, bonus: null, launched: false };
   }
@@ -228,6 +230,7 @@ function beginLaunch(bonus, grade, skipped) {
   game.diver.angularMom = P.moiLayout * (initialSpinForce * spinDir);
   game.diver.angle = -Math.PI / 8 * game.diver.direction;
   game.diver.spinDir = spinDir; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0;
+  game.diver.armSpread = 0;
 
   if (HOOKS.audioDiveStart) HOOKS.audioDiveStart();
   if (HOOKS.audioSpringLaunch) { try { HOOKS.audioSpringLaunch(grade, bonus); } catch (e) {} }
@@ -238,11 +241,15 @@ export function springInfo() {
   const sp = game.spring;
   return {
     state: game.state, active: !!sp.active, stage: sp.stage, stages: SPRING.stages, t: +sp.t.toFixed(3), dur: SPRING.stageDur,
+    roundTrip: sp.roundTrip || 1, roundTrips: SPRING.roundTrips, roundDur: SPRING.roundDur, guard: SPRING.guard, guardBlocked: sp.guardBlocked || 0,
     needle: +sp.needle.toFixed(4), grades: sp.grades.slice(), bonus: sp.bonus, grade: sp.grade, launched: !!sp.launched, skipped: !!sp.skipped,
     center: SPRING.center, perfect: SPRING.perfect, good: SPRING.good, dip: +sp.dip.toFixed(3), kick: +sp.kick.toFixed(3),
     lastGrade: sp.lastGrade, lastGradeLife: +sp.lastGradeLife.toFixed(2), lastBonus: sp.lastBonus
   };
 }
+
+// v4.6: 관성모멘트 배율 — armSpread 0→1 이면 I 가 1.0→2.6 배 (각운동량 L 은 그대로라 ω = L/I 가 즉시 감속/가속)
+export function armMOIMul(spread) { return 1 + clamp(spread || 0, 0, 1) * (ARM.moiMax - 1); }
 
 export function update(rawDt) {
   // 자동 입수 슬로우모션과 사용자 저속모드가 겹쳐도 충돌 없이 Math.min
@@ -255,13 +262,16 @@ export function update(rawDt) {
   const rawF = (rawDt || 0.01667) * 60;   // 실시간 프레임 환산 (탭/꾹 판정은 저속모드에서도 실시간 기준)
 
   if (game.state === 'spring') {
-    // v4.4 제자리 점프: 바늘 왕복 + 타임아웃 MISS 자동 진행 (저속모드와 무관한 실시간 기준)
+    // v4.4/v4.6 제자리 점프: 바늘이 한 펌프에서 최대 10회 왕복 + 타임아웃 MISS 자동 진행 (저속모드와 무관한 실시간 기준)
     const sp = game.spring; const dtR = rawDt || 0.01667;
     sp.t += dtR;
     const u = clamp(sp.t / SPRING.stageDur, 0, 1);
-    sp.needle = 1 - Math.abs(1 - 2 * u);            // 0 → 1(피크) → 0 왕복
+    const rt = Math.min(SPRING.roundTrips - 1, Math.floor(u * SPRING.roundTrips));   // 0..9 왕복 인덱스
+    const rv = clamp(u * SPRING.roundTrips - rt, 0, 1);                              // 왕복 안 진행도 0..1
+    sp.roundTrip = rt + 1;
+    sp.needle = 1 - Math.abs(1 - 2 * rv);           // 왕복마다 0 → 1(피크) → 0
     sp.dip = -0.20 * Math.pow(sp.needle, 1.35);     // 무릎 굽힘·보드 휨 (아래로)
-    if (sp.kick > 0) sp.kick = Math.max(0, sp.kick - dtR * 3.4);   // 탭 직후 튕겨 오르는 반동
+    if (sp.kick > 0) sp.kick = Math.max(0, sp.kick - dtR * 3.4);   // 탭 직후 튀어 오르는 반동
     if (sp.lastGradeLife > 0) sp.lastGradeLife = Math.max(0, sp.lastGradeLife - dtR);
     if (sp.active && sp.t >= SPRING.stageDur) resolveSpringStage('miss');
   } else if (game.state === 'diving') {
@@ -269,6 +279,8 @@ export function update(rawDt) {
     const dv = game.diver;
     const touching = game.input.isTouching;
 
+    // ---- v4.6 관성모멘트 배율 (팔 벌림): armSpread 0→1 이면 I ×1.0→×2.6 — 각운동량 L 은 보존되므로 ω 가 즉시 1/2.6 로 감속
+    const moiArm = armMOIMul(dv.armSpread || 0);
     // ---- 회전 조작감: 꾹 누르면 TUCK 가속 / 떼면 관성 감속 / 짧은 탭은 미세 각도 펄스
     if (touching) {
       if (!dv.wasTouch) {
@@ -276,10 +288,12 @@ export function update(rawDt) {
         if (HOOKS.audioWhoosh) HOOKS.audioWhoosh(0.42, 'hold');
       }
       dv.holdT += rawF;
+      // v4.6: TUCK(꾹 누르기) 중에는 팔을 자동으로 몸 쪽으로 접는다 → I 도 함께 줄어 빠른 회전
+      if (dv.holdT > P.tapWindow && (dv.armSpread || 0) > 0.001) dv.armSpread = damp(dv.armSpread, 0, ARM.tuckFold, dt);
     } else {
       if (dv.wasTouch) {
         if (dv.holdT <= P.tapWindow) {   // 짧은 탭(≈200ms 이내): 작은 회전 킥 + 부드러운 감속
-          const moiR = P.moiLayout - dv.poseFactor * (P.moiLayout - P.moiTuck);
+          const moiR = (P.moiLayout - dv.poseFactor * (P.moiLayout - P.moiTuck)) * moiArm;
           dv.angularMom += moiR * P.tapKick * (dv.spinDir || 1);
           dv.tapPulse = P.tapDampFrames;
           dv.taps = (dv.taps || 0) + 1;
@@ -293,7 +307,7 @@ export function update(rawDt) {
     const tuckRate = touching ? (dv.holdT > P.tapWindow ? P.tuckInFast : P.tuckIn) : P.tuckOut;
     dv.poseFactor += (targetPose - dv.poseFactor) * Math.min(1, tuckRate * dt);
 
-    const currentMOI = P.moiLayout - (dv.poseFactor * (P.moiLayout - P.moiTuck));
+    const currentMOI = (P.moiLayout - (dv.poseFactor * (P.moiLayout - P.moiTuck))) * moiArm;
     if (touching) {
       // 웅크리며 MOI 감소 + 미세 토크 보정으로 회전 가속을 유지
       const want = P.moiTuck * P.tuckSpinMax * (dv.spinDir || 1);

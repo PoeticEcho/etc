@@ -79,7 +79,7 @@ export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
-export const APP_VERSION = 'v4.5';
+export const APP_VERSION = 'v4.6';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
@@ -93,19 +93,36 @@ export const BGM = {
   prefetchDelayMs: 700     // 현재 시간대 곡을 먼저 로드한 뒤 나머지 3곡 idle 프리로드 지연
 };
 
-// ------------------------------------------------------------------ v4.4 제자리 점프(스프링보드 반동 타이밍) 상수
-// DIVE! 후 2회 펌프 → 발사. 한 펌프 구간 1.15초(최대 2.3초 ≥ 요구 1.8~2.5초 이내).
+// ------------------------------------------------------------------ v4.4/v4.6 제자리 점프(스프링보드 반동 타이밍) 상수
+// DIVE! 후 2회 펌프 → 발사. v4.6: 한 펌프에서 바늘이 최대 10회 왕복(왕복 1회 1.15초 × 10 = 11.5초)까지 기다린다.
 // 바늘은 0→1→0 왕복(피크 1.0 = 보드가 가장 휘었다가 튕겨 나오는 순간)이며 골드 스윗스팟(center)에서 탭하면 발동.
 //  · PERFECT(±perfect) : 점프 높이 +35%  · GOOD(±good) : +15%  · MISS/타임아웃 : +0% (기존 도약과 동일)
 // 2회 모두 PERFECT → +35%, MISS 없이 PERFECT/GOOD 조합 → +15%, 그 외(MISS 포함) → +0%.
+// v4.6: 스프링 진입 직후 guard(0.22초) 동안의 입력은 무시 — DIVE! 탭 직후 유령 클릭/더블탭으로 1회차가 바로 MISS 되지 않도록.
 export const SPRING = {
   stages: 2,
-  stageDur: 1.15,      // 한 펌프 구간(초, 실시간 기준)
-  center: 0.86,        // 스윗스팟 중심 (0..1)
-  perfect: 0.065,      // PERFECT 판정 폭 (±)
-  good: 0.14,          // GOOD 판정 폭 (±)
+  roundDur: 1.15,              // 바늘 한 왕복(0→1→0) 시간(초, 실시간 기준)
+  roundTrips: 10,              // 한 펌프당 최대 왕복 수
+  stageDur: 1.15 * 10,         // 한 펌프 최대 시간 = 11.5초 (10회 왕복) — 두 번 맞추면 기다리지 않고 바로 도약
+  guard: 0.22,                 // 스프링 진입 직후 입력 가드(초)
+  center: 0.86,                // 스윗스팟 중심 (0..1)
+  perfect: 0.065,              // PERFECT 판정 폭 (±)
+  good: 0.14,                  // GOOD 판정 폭 (±)
   bonus: { perfect: 0.35, good: 0.15, miss: 0 },
-  label: { perfect: 'PERFECT!', good: 'GOOD!', miss: 'MISS' }
+  label: { perfect: 'PERFECT!', good: 'GOOD!', miss: 'MISS' },
+  hint: '골드 존에서 화면을 탭!'
+};
+
+// ------------------------------------------------------------------ v4.6 좌우 스와이프 = 팔 벌리기/모으기 (각운동량 보존 L = I·ω)
+// 기본 armSpread=0(양팔을 몸에 딱 붙인 유선형, I ×1.0 → 기존 각속도 그대로).
+// 오른쪽 스와이프로 armSpread→1(대자 모양, I ×2.6 → 같은 L 에서 각속도 1/2.6 ≈ 0.385배로 감속), 왼쪽 스와이프로 다시 0(복구).
+export const ARM = {
+  moiMax: 2.6,          // armSpread 1.0 일 때 관성모멘트 배율
+  swipePx: 120,         // armSpread 0→1 전체에 해당하는 수평 드래그 거리(px)
+  swipeThresh: 14,      // 좌우 스와이프로 판정하는 최소 수평 이동(px)
+  tapMove: 12,          // 이 미만 이동은 탭(짧게)/꾹 누르기(TUCK)
+  tuckFold: 6.0,        // TUCK(꾹 누르기) 중 팔을 몸 쪽으로 접는 속도(1/s)
+  spreadDeg: 88         // 시각적 팔 벌림 각도(머리 위 유선형 → 몸 옆 수평)
 };
 
 // ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)

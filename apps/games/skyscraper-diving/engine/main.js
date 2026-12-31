@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.5 — main.js
+   스카이스크래퍼 다이빙 v4.6 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
@@ -7,8 +7,10 @@
    (v4.2: 모바일 짧은 우주 힌트 칩 · 우주 연출 품질 계수(퍼프/스파크/후광/pixelRatio) · 원경 랜드마크 안개 완화)
    (v4.4: 제자리 점프(스프링보드 반동 타이밍) UI · 낮/노을/야경 시간대 스위치 · 실시간 입수각 미니 게이지 · 결과 1줄 코칭)
    (v4.5: BGM 4종 심리스 무한 루프 — 시간대/우주 모드 자동 크로스페이드 · SFX 자동 덕킹 · 🎵 음악 / 🔊 효과음 분리 토글)
+   (v4.6: 제자리 점프 터치 버그 수정 — Pointer Events 단일 경로·화면 어디를 탭해도 판정·220ms 입력 가드·펌프당 최대 10회 왕복(11.5초)
+          · 좌우 스와이프로 팔 벌리기/모으기(관성모멘트 I ×1.0→×2.6 · L = I·ω) + 팔 미니 바)
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, TOD_STORE_KEY, BGM } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, TOD_STORE_KEY, BGM } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
@@ -159,11 +161,11 @@ function cycleTod() {
 }
 
 // ------------------------------------------------------------------ v4.4 제자리 점프 타이밍 UI
-const SJ = { hud: null, needle: null, pump: null, result: null, ring: null, title: null, sub: null, shown: null, titleKey: '' };
+const SJ = { hud: null, needle: null, pump: null, round: null, result: null, ring: null, title: null, sub: null, shown: null, titleKey: '' };
 function sjDom() {
   if (SJ.hud) return SJ;
   SJ.hud = document.getElementById('springHud'); SJ.needle = document.getElementById('sjNeedle');
-  SJ.pump = document.getElementById('sjPump'); SJ.result = document.getElementById('sjResult');
+  SJ.pump = document.getElementById('sjPump'); SJ.round = document.getElementById('sjRound'); SJ.result = document.getElementById('sjResult');
   SJ.ring = document.getElementById('sjRing'); SJ.title = document.getElementById('sjTitle'); SJ.sub = document.getElementById('sjSub');
   return SJ;
 }
@@ -173,7 +175,7 @@ function springTitleForMode() {
   if (SJ.titleKey === key) return;
   SJ.titleKey = key;
   D.title.textContent = game.spaceMode ? '🚀 SHUTTLE BOOST KICK!' : 'SPRING JUMP!';
-  D.sub.textContent = game.spaceMode ? '셔틀 램프가 튀어 오르는 순간을 탭!' : '보드가 휘었다 튕길 때 골드 존을 탭!';
+  D.sub.textContent = game.spaceMode ? '램프가 튀어 오르는 순간 화면을 탭! (최대 10회 왕복)' : '골드 존에서 화면을 탭! (최대 10회 왕복)';
 }
 function updateSpringUI() {
   const D = sjDom(); if (!D.hud) return;
@@ -186,6 +188,8 @@ function updateSpringUI() {
   if (D.needle) D.needle.classList.toggle('hot', Math.abs(n - SPRING.center) <= SPRING.perfect);
   const pumpTxt = '펌프 ' + (sp.stage + 1) + '/' + SPRING.stages;
   if (D.pump && D.pump.textContent !== pumpTxt) D.pump.textContent = pumpTxt;
+  const roundTxt = '왕복 ' + (sp.roundTrip || 1) + '/' + SPRING.roundTrips;
+  if (D.round && D.round.textContent !== roundTxt) D.round.textContent = roundTxt;
   const g = (sp.lastGrade && sp.lastGradeLife > 0) ? sp.lastGrade : null;
   let txt = '';
   if (g === 'perfect') txt = 'PERFECT! +35%';
@@ -242,6 +246,44 @@ function updateAngleGauge() {
   D.el.dataset.band = band; D.el.dataset.deg = String(Math.round(deg));
   D.el.dataset.label = lbl;
   if (AG.G) Object.assign(AG.G, { deg: +deg.toFixed(2), band, label: lbl, color: col, visible: true });
+  updateArmGauge();
+}
+
+// ------------------------------------------------------------------ v4.6 팔 벌리기 미니 바 (관성모멘트 I ×1.0~×2.6)
+const ARMG = { bar: null, fill: null, knob: null, val: null, visible: null };
+function armGaugeDom() {
+  if (!ARMG.bar) {
+    ARMG.bar = document.getElementById('armBar'); ARMG.fill = document.getElementById('agArmFill');
+    ARMG.knob = document.getElementById('agArmKnob'); ARMG.val = document.getElementById('agArmI');
+  }
+  return ARMG;
+}
+function updateArmGauge() {
+  const D = armGaugeDom(); if (!D.bar) return;
+  const sp = clamp(game.diver.armSpread || 0, 0, 1);
+  const mul = 1 + sp * (ARM.moiMax - 1);
+  const pct = (sp * 100).toFixed(1) + '%';
+  if (D.fill) D.fill.style.width = pct;
+  if (D.knob) D.knob.style.left = pct;
+  const txt = 'I ×' + mul.toFixed(1);
+  if (D.val && D.val.textContent !== txt) D.val.textContent = txt;
+  const sprd = sp > 0.03;
+  if (D.bar.dataset.spread !== (sprd ? '1' : '0')) { D.bar.dataset.spread = sprd ? '1' : '0'; D.bar.classList.toggle('spread', sprd); }
+  D.bar.dataset.spreadV = sp.toFixed(2);
+}
+function armInfo() {
+  const dv = game.diver; const sp = clamp(dv.armSpread || 0, 0, 1);
+  const mul = 1 + sp * (ARM.moiMax - 1);
+  const baseMOI = P.moiLayout - (dv.poseFactor || 0) * (P.moiLayout - P.moiTuck);
+  const D = armGaugeDom();
+  const b = D.bar ? D.bar.getBoundingClientRect() : null;
+  return {
+    spread: +sp.toFixed(3), moiMul: +mul.toFixed(3), baseMOI: +baseMOI.toFixed(1), moi: +(baseMOI * mul).toFixed(1),
+    angMom: +dv.angularMom.toFixed(3), angVel: +dv.angularVel.toFixed(4), pose: +(dv.poseFactor || 0).toFixed(3), taps: dv.taps || 0,
+    val: D.val ? D.val.textContent : null, fill: D.fill ? D.fill.style.width : null, spreadClass: !!(D.bar && D.bar.classList.contains('spread')),
+    box: b ? { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) } : null,
+    gaugeHidden: !!(AG.el && AG.el.classList.contains('hidden'))
+  };
 }
 function gaugeInfo() {
   const D = agDom();
@@ -886,55 +928,87 @@ function render3D(rawDt) {
   renderMain();
 }
 
-// ------------------------------------------------------------------ 입력
+// ------------------------------------------------------------------ 입력 (v4.6: Pointer Events 단일 경로)
+// · 스프링 구간: window 캡처 pointerdown 한 곳에서 판정 — 캔버스·#springHud·사이드바·DIVE! 버튼 등 '화면 어디를 탭해도' springTap 발동
+//   (헤더의 음악/효과음/시간대/그래픽 같은 실제 버튼과 링크는 제외). 진입 직후 SPRING.guard(0.22초) 동안은 무시(유령 클릭·더블탭 방지).
+// · 낙하 구간: wrapper pointerdown → 누름(탭/꾹=TUCK) 또는 좌우 스와이프(≥14px)=팔 벌리기/모으기(armSpread)로 분기.
 function isUI(target) { return !!(target && target.closest && target.closest('button, #sidebar, #gfxPanel, #scorePanel, a, input, label')); }
-let SPRING_TOUCH_AT = 0;
+// 스프링 구간에서 '탭'으로 세지 않을 실제 조작 버튼(단, DIVE! 버튼은 오히려 타이밍 탭 대상!)
+function isSpringSkip(target) {
+  if (!target || !target.closest) return false;
+  if (target.closest('#btn-jump')) return false;
+  return !!target.closest('button, a, input, label, .gfx-panel, .showcase-nav-btn');
+}
+const PTR = { id: null, x0: 0, y0: 0, mode: 'idle', spread0: 0, t0: 0 };
+function springInput() {
+  const sp = game.spring;
+  if (game.state !== 'spring' || !sp || !sp.active) return false;
+  if ((sp.t || 0) < SPRING.guard) { sp.guardBlocked = (sp.guardBlocked || 0) + 1; return false; }   // v4.6: 진입 직후 입력 가드
+  try { springTap(); } catch (err) {}
+  return true;
+}
+function onWindowPointerDown(e) {
+  if (game.state !== 'spring') return;
+  if (e.isPrimary === false) return;
+  if (isSpringSkip(e.target)) return;
+  if (e.cancelable) { try { e.preventDefault(); } catch (err) {} }
+  try { e.stopPropagation(); } catch (err) {}
+  springInput();
+}
 function handleInputStart(e) {
-  if (game.state === 'spring') {
-    // v4.4: 터치 탭이 골드 존 적중 — 터치의 기본 동작(합성 mousedown/click)을 막고,
-    //      설령 뒤따르는 호환 mousedown 이 오더라도 터치 직후(0.6초)에는 이중 판정하지 않는다
-    if (e && e.type === 'touchstart') {
-      SPRING_TOUCH_AT = performance.now();
-      if (e.cancelable) { try { e.preventDefault(); } catch (err) {} }
-      try { springTap(); } catch (err) {}
-      return;
-    }
-    if (e && e.type === 'mousedown' && performance.now() - SPRING_TOUCH_AT < 600) return;
-    try { springTap(); } catch (err) {}
-    return;
-  }
+  if (game.state === 'spring') return;    // window 캡처 pointerdown 에서 이미 처리
   if (isUI(e.target)) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.isPrimary === false) return;
+  PTR.id = e.pointerId; PTR.x0 = e.clientX; PTR.y0 = e.clientY; PTR.t0 = performance.now() || 0;
+  PTR.mode = 'press'; PTR.spread0 = clamp(game.diver.armSpread || 0, 0, 1);
   game.input.isTouching = true;
   game.input.isDragging = true;
-  game.input.lastX = e.touches ? e.touches[0].clientX : e.clientX;
-  game.input.lastY = e.touches ? e.touches[0].clientY : e.clientY;
+  game.input.lastX = e.clientX;
+  game.input.lastY = e.clientY;
 }
-function handleInputEnd() {
+function handleInputEnd(e) {
+  if (e && e.pointerId !== undefined && PTR.id !== null && e.pointerId !== PTR.id) return;
   game.input.isTouching = false;
   game.input.isDragging = false;
+  PTR.id = null; PTR.mode = 'idle';
 }
 function handleInputMove(e) {
   if (!game.input.isDragging) return;
-  const cx = e.touches ? e.touches[0].clientX : e.clientX;
-  const cy = e.touches ? e.touches[0].clientY : e.clientY;
+  if (PTR.id !== null && e.pointerId !== undefined && e.pointerId !== PTR.id) return;
+  const cx = e.clientX, cy = e.clientY;
   const dx = cx - game.input.lastX, dy = cy - game.input.lastY;
 
-  if (game.state !== 'diving' && game.cameraMode === 'fixed' && CAM.freeze) {
+  if (game.state === 'diving') {
+    const tx = cx - PTR.x0, ty = cy - PTR.y0;
+    if (PTR.mode === 'press') {
+      // 좌우 스와이프 확정(수평 이동 ≥ 14px, 수직보다 수평 우세): 누름(TUCK)·탭킥 취소 후 armSpread 조절 모드로
+      if (Math.abs(tx) >= ARM.swipeThresh && Math.abs(tx) > Math.abs(ty)) {
+        PTR.mode = 'swipe';
+        game.input.isTouching = false;
+        game.diver.wasTouch = false; game.diver.holdT = 0;
+        game.diver.armSpread = clamp(PTR.spread0 + tx / ARM.swipePx, 0, 1);
+        if (HOOKS.audioWhoosh) { try { HOOKS.audioWhoosh(0.46, 'hold'); } catch (err) {} }
+      }
+    } else if (PTR.mode === 'swipe') {
+      // 오른쪽으로 쓸면 팔 벌리기(느려짐), 왼쪽으로 쓰면 모으기(빨라짐)
+      game.diver.armSpread = clamp((game.diver.armSpread || 0) + dx / ARM.swipePx, 0, 1);
+    }
+  } else if (game.cameraMode === 'fixed' && CAM.freeze) {
     const s = 0.035;
-    CAM.freeze.x -= dx * s; CAM.freeze.y += dy * s;
-    CAM.freeze.lx -= dx * s; CAM.freeze.ly += dy * s;
+    CAM.freeze.x -= dx * s; CAM.freeze.y += dy * s; CAM.freeze.lx -= dx * s; CAM.freeze.ly -= dy * s;
   }
   game.input.lastX = cx;
   game.input.lastY = cy;
 }
 
 function bindInputs() {
-  wrapper.addEventListener('mousedown', handleInputStart);
-  wrapper.addEventListener('touchstart', handleInputStart, { passive: false });
-  window.addEventListener('mouseup', handleInputEnd);
-  window.addEventListener('touchend', handleInputEnd);
-  window.addEventListener('mousemove', handleInputMove);
-  window.addEventListener('touchmove', handleInputMove, { passive: false });
+  window.addEventListener('pointerdown', onWindowPointerDown, true);   // v4.6 스프링 구간 단일 캡처 핸들러(화면 어디를 탭해도)
+  wrapper.addEventListener('pointerdown', handleInputStart);
+  window.addEventListener('pointerup', handleInputEnd);
+  window.addEventListener('pointercancel', handleInputEnd);
+  window.addEventListener('blur', () => handleInputEnd());
+  window.addEventListener('pointermove', handleInputMove);
 
   UI.inpHeight.addEventListener('input', () => { if (game.state === 'ready') resetGame(false); });
   // v4.1 우주 이스터에그: 850m 끝에서 3초 홀드 (기존 빠른 2회 상승·더블탭 해금은 제거)
@@ -959,10 +1033,10 @@ function bindInputs() {
     UI.btnTod.addEventListener('pointerdown', (e) => e.stopPropagation());
     UI.btnTod.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); cycleTod(); try { UI.btnTod.blur(); } catch (err) {} });
   }
-  // v4.4 제자리 점프: 스페이스도 탭 인정 (화면 탭/클릭은 handleInputStart 가 받는다)
+  // v4.6 제자리 점프: 스페이스도 탭 인정 (화면 탭/클릭은 window 캡처 pointerdown 이 받는다)
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space' || e.key === ' ') {
-      if (game.state === 'spring') { e.preventDefault(); springTap(); }
+      if (game.state === 'spring') { e.preventDefault(); springInput(); }
     }
   }, true);
   UI.btnReplay.addEventListener('click', () => resetGame(true));
@@ -1047,19 +1121,23 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.5',
+  version: 'v4.6',
   get game() { return game; }, P,
   GFX,
   // v4.4 제자리 점프 · 시간대 · 입수각 미니 게이지 · 코칭 검증 핸들
   spring: () => Object.assign(springInfo(), { ringShown: game.spring.ringShown || 0 }),
   springTap: (g) => springTap(g),
+  springInput: () => springInput(),
+  // v4.6 팔 벌리기(관성모멘트 L = I·ω) 검증 핸들
+  arm: () => armInfo(),
   springUI: () => {
     const D = sjDom(); const sp = game.spring;
     const box = D.hud ? D.hud.getBoundingClientRect() : null;
     return {
       hidden: D.hud ? D.hud.classList.contains('hidden') : null,
       title: D.title ? D.title.textContent : null, sub: D.sub ? D.sub.textContent : null,
-      pump: D.pump ? D.pump.textContent : null, result: D.result ? D.result.textContent : null, resultClass: D.result ? D.result.className : null,
+      pump: D.pump ? D.pump.textContent : null, round: D.round ? D.round.textContent : null,
+      result: D.result ? D.result.textContent : null, resultClass: D.result ? D.result.className : null,
       needleLeft: D.needle ? D.needle.style.left : null,
       ringGo: D.ring ? D.ring.classList.contains('go') : null,
       box: box ? { l: Math.round(box.left), t: Math.round(box.top), r: Math.round(box.right), b: Math.round(box.bottom), w: Math.round(box.width), h: Math.round(box.height) } : null,

@@ -480,11 +480,14 @@ export function poseDiver(dt) {
     knee = lerp(0.06, 2.36, tk);
     ankle = lerp(-1.08, -0.42, tk);
     const el = lerp(Math.PI - 0.05, 0.72, tk), bd = lerp(0.04, 0.30, tk), ad = lerp(0.30, 0.26, tk);
-    eL = eR = el; bL = bR = bd; aL = aR = ad;
+    // v4.6 팔 벌리기(각운동량 보존 L = I·ω): armSpread 0→1 이면 양팔이 머리 옆 유선형에서 → 몸 옆 수평 대자(T포즈 ~88°)로 부드럽게 벌어짐
+    //   (TUCK 이면 tk→1 이라 벌림 효과가 자연스럽게 0 으로 — 팔을 몸에 모은다)
+    const sp2 = smoothstep(0, 1, clamp(game.diver.armSpread || 0, 0, 1)) * (1 - tk);
+    eL = eR = lerp(el, 1.50, sp2); bL = bR = lerp(bd, 0.04, sp2); aL = aR = lerp(ad, -1.40, sp2);
     waistT = lerp(0.03, 0.28, tk);
     headT = lerp(-0.14, 0.05, tk);
-    // 기본 LAYOUT/PIKE/TUCK: 손가락을 가지런히 모으고 곧게 뻗은 다이빙 기본형
-    cL = cR = [0.028, 0.05, 0.065]; spL = spR = 0.006; thL = thR = 0.34;
+    // 기본 LAYOUT/PIKE/TUCK: 손가락을 가지런히 모으고 곧게 뻗은 다이빙 기본형 — 팔을 벌리면 손가락도 활짝
+    cL = cR = [0.028, 0.05, 0.065]; spL = spR = lerp(0.006, 0.11, sp2); thL = thR = lerp(0.34, 0.10, sp2);
   } else if (st === 'finished') {
     const w1 = Math.sin(t * 2.1), w2 = Math.sin(t * 2.1 + 1.9);
     if (mood === 'happy') {
