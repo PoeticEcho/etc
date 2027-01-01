@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
+  <!-- v4.8 — 올림픽 피니시 리플레이(낙하 링버퍼 → 수면 옆 중계 카메라 0.35× 자동 루프 · REPLAY·0.35× 배지 + 일시정지/종료) · 잠수 깊이 Depth m 물리 모델(입수각·속도·포즈 → depthM · 수중 감속 하강 · 기포 · 실시간 깊이 표시 · 결과 카드 '잠수 깊이') · 물 위 3D 러버덕 튜브(+DUCK! 보너스 +1.0점 · 허리에 끼고 함께 잠수/부상) -->
   <!-- v4.7 — 좌우 스와이프 최적화(pointermove 목표만 기록·DOM 0 · rAF 게이지 임계값 0.005 + transform GPU 합성 · physics 1-exp(-k·dt) 부드러운 추종 · 리본 링버퍼 재사용 GC 0 · wrapper touch-action:none) · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우(✨ 0.1초 세이프 ON/발동 배지) -->
   <!-- v4.6 — 제자리 점프 터치 버그 수정(Pointer Events 단일 경로·화면 어디를 탭해도 판정·220ms 입력 가드) · 펌프당 최대 10회 왕복(11.5초) · 좌우 스와이프로 팔 벌리기/모으기(관성모멘트 I ×1.0→×2.6 · L = I·ω) + 팔 미니 바 -->
   <!-- v4.5 — 배경음악(BGM) 4종 심리스 무한 루프 탑재(낮·노을·야경·우주 모드 자동 크로스페이드, SFX 자동 덕킹, 🎵 음악 / 🔊 효과음 분리 토글 · localStorage 저장) -->
@@ -292,6 +293,31 @@
     #btn-restart-overlay{position:absolute; top:12px; right:172px; z-index:12; background:rgba(30,41,59,.9); border:1px solid #475569; color:#fff; padding:7px 14px; border-radius:12px; font-weight:700; font-size:12.5px; box-shadow:0 4px 14px rgba(0,0,0,.35); backdrop-filter:blur(8px); transition:transform .1s, background .15s;}
     #btn-restart-overlay:active{transform:scale(.95);}
 
+    /* ---------- v4.8 올림픽 피니시 리플레이 바 (REPLAY · 0.35× 배지 + 일시정지 + 종료) ---------- */
+    .replay-bar{position:absolute; left:50%; top:12px; transform:translateX(-50%); z-index:33; display:flex; align-items:center; gap:5px; height:32px; padding:0 5px 0 9px; border-radius:999px; white-space:nowrap;
+      background:linear-gradient(180deg,rgba(8,18,46,.93),rgba(4,9,26,.95)); border:1.5px solid rgba(125,211,252,.78); color:#e0f2fe;
+      box-shadow:0 5px 16px rgba(0,0,0,.42), 0 0 14px rgba(56,189,248,.32); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);}
+    .rp-rec{width:8px; height:8px; border-radius:50%; background:#ef4444; box-shadow:0 0 8px #ef4444; animation:rpBlink 1.05s ease-in-out infinite alternate; flex:0 0 auto;}
+    @keyframes rpBlink{from{opacity:.45;} to{opacity:1;}}
+    .rp-title{font-weight:900; font-size:12px; letter-spacing:.12em; color:#7dd3fc; line-height:1;}
+    .rp-badge{font-weight:900; font-size:11px; line-height:1; padding:3px 7px 2px; border-radius:999px; background:linear-gradient(180deg,#fde68a,#fbbf24); color:#422006; border:1px solid #fff7cf;}
+    .rp-loop{font-weight:800; font-size:10px; color:#93c5fd; min-width:0;}
+    .rp-btn{height:24px; padding:0 9px 1px; border-radius:999px; font-size:11px; font-weight:900; line-height:1; white-space:nowrap; color:#e0f2fe; background:rgba(56,130,246,.30); border:1px solid rgba(147,197,253,.65);}
+    .rp-btn:active{transform:scale(.96);}
+    .rp-btn.rp-pause.paused{background:linear-gradient(180deg,#fde68a,#fbbf24); color:#422006; border-color:#fff7cf;}
+    .rp-btn.rp-stop{background:rgba(71,85,105,.55); border-color:rgba(203,213,225,.55); color:#e2e8f0;}
+    .rp-btn .rp-ic{font-size:10px; margin-right:2px;}
+
+    /* ---------- v4.8 러버덕 +DUCK! 토스트 ---------- */
+    .duck-toast{position:absolute; left:50%; top:96px; transform:translateX(-50%) scale(.8); z-index:36; pointer-events:none; opacity:0; white-space:nowrap;
+      padding:4px 14px 3px; border-radius:999px; font-family:'Jua','Noto Sans KR',sans-serif; font-size:clamp(13px, 2vw, 19px); font-weight:900; color:#422006;
+      background:linear-gradient(180deg,#fff3b0,#ffd24a); border:1.5px solid #fff; box-shadow:0 6px 18px rgba(0,0,0,.35), 0 0 18px rgba(255,210,74,.75);}
+    /* ---------- v4.8 결과 카드: 잠수 깊이 기록 표기 · 러버덕 통과 배지 ---------- */
+    .res-depth-new{display:inline-block; margin-left:2px; padding:1px 5px 0; border-radius:999px; font-size:9px; font-weight:900; color:#422006; background:linear-gradient(180deg,#fef3c7,#fbbf24); border:1px solid #fde68a; vertical-align:1px;}
+    .res-duck{margin-top:5px; padding:3px 8px 2px; border-radius:9px; text-align:center; font-size:11px; font-weight:900; line-height:1.3; color:#5a3600; background:linear-gradient(90deg,#fff3b0,#ffd24a); border:1px solid #f5b400; box-shadow:0 0 10px rgba(255,200,50,.40);}
+    #hud-depth-row span:first-child{color:#7dd3fc;}
+    #hud-depth{font-weight:900; color:#7dd3fc;}
+
     /* ---------- 결과 패널 (v2.2: 하단 컴팩트 카드 — HUD·얼굴 비겹침) ---------- */
     #scorePanel{position:absolute; left:50%; bottom:10px; transform:translateX(-50%); z-index:30; width:min(94%, 470px); padding:9px 11px 9px; border-radius:18px; text-align:left; color:#1e293b;
       background:rgba(255,255,255,.95); border:3px solid #3b82f6; box-shadow:0 14px 36px rgba(0,0,0,.45);}
@@ -472,6 +498,11 @@
       .rc-spring{font-size:8.5px; padding:1px 5px 0;}
       .res-grace{font-size:9.5px; padding:2px 6px 1px; margin-top:4px;}
       .grace-toast{top:20%; font-size:14px; padding:4px 10px 3px;}
+      .replay-bar{height:28px; top:8px; left:8px; transform:none; gap:4px; padding:0 4px 0 7px;}
+      .rp-stop-pre{display:none;}
+      .rp-title{font-size:10.5px; letter-spacing:.08em;} .rp-badge{font-size:10px; padding:2px 6px 1px;} .rp-btn{height:21px; padding:0 7px 1px; font-size:10px;}
+      .duck-toast{top:70px; font-size:13px; padding:3px 10px 2px;}
+      .res-duck{font-size:9.5px; padding:2px 6px 1px; margin-top:4px;}
       .grace-badge{font-size:8.5px; padding:2px 3px 1px;}
       #btn-restart-overlay{right:88px; top:8px; padding:6px 10px; font-size:11px;}
       #hud{top:8px; left:8px;}
@@ -542,6 +573,7 @@
           <div class="hud-row"><span>ALTITUDE</span> <span id="hud-alt">850m</span></div>
           <div class="hud-row"><span>SPEED</span> <span id="hud-spd">0.0 km/h</span></div>
           <div class="hud-row"><span>POSE</span> <span id="hud-rot">LAYOUT</span></div>
+          <div class="hud-row hidden" id="hud-depth-row"><span>깊이</span> <span id="hud-depth">0.0m</span></div>
           <div class="hud-row" id="hud-rings-row"><span>RINGS</span> <span id="hud-rings">0/0</span></div>
           <div id="depth-gauge-container" class="hidden"><div id="depth-gauge"></div></div>
           <div id="hud-space" class="hidden">
@@ -601,6 +633,17 @@
 
       <!-- v4.7 도약 순간 0.1초 세이프 토스트 -->
       <div id="graceToast" class="grace-toast" aria-live="polite">✨ 0.1초 세이프 ON — 퍼펙트 2회 보상!</div>
+      <!-- v4.8 러버덕 튜브 통과 토스트 -->
+      <div id="duckToast" class="duck-toast" aria-live="polite">+DUCK! 🦆 러버덕 튜브 통과! +1.0점</div>
+      <!-- v4.8 올림픽 피니시 리플레이 바: REPLAY · 0.35× 배지 + 일시정지/재생 + 리플레이 종료 -->
+      <div id="replayBar" class="replay-bar hidden" role="group" aria-label="리플레이 컨트롤" aria-hidden="true">
+        <span class="rp-rec" aria-hidden="true"></span>
+        <span class="rp-title">REPLAY</span>
+        <span class="rp-badge">0.35×</span>
+        <span id="replayLoop" class="rp-loop" aria-hidden="true"></span>
+        <button type="button" id="btnReplayPause" class="rp-btn rp-pause" aria-pressed="false" aria-label="리플레이 일시정지"><span class="rp-ic">⏸</span><span id="replayPauseTxt">일시정지</span></button>
+        <button type="button" id="btnReplayStop" class="rp-btn rp-stop" aria-label="리플레이 종료"><span class="rp-ic">✕</span><span class="rp-stop-pre">리플레이 </span>종료</button>
+      </div>
 
       <!-- 결과 패널 (v2.2 · 하단 컴팩트 카드) -->
       <div id="scorePanel" class="hidden">
@@ -615,10 +658,11 @@
         </div>
         <div id="resCoachRow" class="res-coach-row"><span class="rc-ic">💡</span><span id="resCoach" class="rc-txt"></span><span id="resSpring" class="rc-spring hidden"></span></div>
         <div id="resGrace" class="res-grace hidden">✨ 0.1초 세이프 발동! (0° → 0°)</div>
+        <div id="resDuck" class="res-duck hidden">🦆 러버덕 튜브 통과! +1.0점</div>
         <div class="res-bottom">
           <div class="res-stats">
             <div>입수각 오차: <b id="res-angle">0°</b> <span class="res-crit">· 머리부터 수직=0°</span></div>
-            <div>최대 수심: <b id="res-depth">0m</b></div>
+            <div>잠수 깊이: <b id="res-depth">0.0m</b><span id="resDepthNew" class="res-depth-new hidden">🆕 최고!</span></div>
             <div id="res-bonus" class="res-line hidden">🎯 공중 링 <b id="res-rings">0/0</b> · 보너스 <b id="res-ringbonus">+0</b>점</div>
             <div id="res-records" class="res-record">🏆 최고 0.0점 · Mach 0.0 · 0회전 · 링 0콤보</div>
           </div>
@@ -732,6 +776,7 @@
           🙌 <b>팔 벌리기</b>: 낙하 중 좌우 스와이프 — 오른쪽으로 쓸면 팔을 벌려 회전 감속(I ×2.6), 왼쪽으로 쓰면 몸에 붙여 가속 (각운동량 보존 L = I·ω)<br>
           🌙 <b>낮/노을/야경</b>: 우상단 시간대 칩으로 밤 도시·랜드마크 야간 조명을 켜 보세요<br>
           🎵 <b>배경음악 4종</b>: 낮·노을·야경·우주 모드에 맞춰 심리스 무한 루프로 흘러요 — 헤더 🎵 음악 버튼으로 ON/OFF<br>
+          💧 <b>잠수 깊이</b>: 수직에 가깝고 유선형(팔 모음)일수록 물속 깊이 파고들어요 · 🦆 <b>러버덕 튜브</b>: 물 위 노란 튜브를 통과하면 +1.0점 · 🎬 <b>리플레이</b>: 입수 후 0.35배속 피니시 리플레이가 자동 재생!<br>
           🚀 <b>히든 우주 모드</b>: 슬라이더를 850m 끝까지 올린 채 3초만 꾹 버티면 열려요!
         </div>
       </div>

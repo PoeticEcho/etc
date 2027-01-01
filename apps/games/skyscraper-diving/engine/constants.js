@@ -79,7 +79,7 @@ export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
-export const APP_VERSION = 'v4.7';
+export const APP_VERSION = 'v4.8';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
@@ -89,8 +89,54 @@ export const BGM = {
   keys: ['day', 'sunset', 'night', 'space'],
   crossfade: 1.2,          // 트랙 전환 크로스페이드(초)
   entryDuckSec: 1.2,       // 입수 직후 추가 덕킹 유지(초)
-  levels: { title: 0.38, dive: 0.22, entry: 0.14, result: 0.35 },
+  levels: { title: 0.38, dive: 0.22, entry: 0.14, result: 0.35, replay: 0.18 },   // v4.8: 리플레이 중 BGM 추가 덕킹(0.18)
   prefetchDelayMs: 700     // 현재 시간대 곡을 먼저 로드한 뒤 나머지 3곡 idle 프리로드 지연
+};
+
+// ------------------------------------------------------------------ v4.8 잠수 깊이(depthM) 물리 모델
+// 입수각 오차(유효 오차) · 입수 속도(낙하 높이) · 포즈(유선형 armSpread vs 대자) 로 최대 잠수 깊이(m)를 계산한다.
+//   depthM = k · (v / vRef)^exp · q(입수각) · poseK(포즈)
+//   · 10m 완벽 수직 ≈ 4.2m · 100m ≈ 6.7m · 300m ≈ 8.4m · 850m ≈ 10.3m · 우주(100km) ≈ 11.3m
+//   · 10m 배치기(90°) ≈ 0.6m · 발부터 수직 ≈ 1.8m · 대자(armSpread=1) 완벽 수직 ≈ 2.8m
+//   · 실제 물리(수영장 최대 수심 POOL.maxDepthM=13m) 안에서 끝난다.
+// exp = 0.49: v 는 10m 낙하에서 34 m/s(게임 스케일), 850m 에서 213 m/s → 수중 저항 감속으로 깊이 증가가 완만해진다.
+export const DEPTH = {
+  k: 4.2, vRef: 34.0, exp: 0.49,
+  min: 0.35, max: 13.0,
+  qFlatNear: 0.34, qFlatFar: 0.14,      // 40° 부근 → 88° 수평
+  qFeet: 0.42, qFeetExp: 1.6,
+  qHeadExp: 2.0,                        // cos(errDeg)^2.0
+  armK: 0.34,                           // armSpread 1(대자) → 깊이 ×(1−0.34)
+  poseK: 0.06,                          // TUCK 웅크림 → 깊이 ×(1+0.06·pose)
+  // 수중 하강 시간(게임 dt 단위): T = clamp(T0 + T1·depthM, Tmin, Tmax)
+  T0: 8.0, T1: 1.05, Tmin: 10.0, Tmax: 22.0
+};
+
+// ------------------------------------------------------------------ v4.8 물 위 러버덕 튜브 (Rubber Duck Ring)
+// 수영장 수면에 떠 있는 노란 튜브. 매 판 기본 수평 점프 착수점 근처에 살짝 랜덤 배치 + 느리게 표류.
+// 입수 순간 튜브 중심 반경 catchR 안으로 들어오면 통과(+DUCK! · +1.0점 · 꽥꽥 사운드) 후 허리에 끼어 함께 잠수·부상.
+export const DUCK = {
+  ringR: 0.62, tubeR: 0.17, catchR: 0.8,
+  bonus: 1.0,
+  jitterX: 0.25, jitterZ: 0.15,          // 판마다 기준점 랜덤 오프셋(m)
+  driftX: 0.45, driftZ: 0.15,            // 느린 표류 진폭(m)
+  driftWX: 0.38, driftWZ: 0.27,          // 표류 각속도(rad/s)
+  floatY: 0.10, bobAmp: 0.045, bobW: 1.9,
+  waistY: 0.08,                          // riding 시 허리(골반 기준) 오프셋
+  toast: '+DUCK! 🦆 러버덕 튜브 통과! +1.0점'
+};
+
+// ------------------------------------------------------------------ v4.8 올림픽 피니시 리플레이 (REPLAY · 0.35×)
+// 낙하 중 매 프레임 고정 크기 타입드 배열(링버퍼)에 다이버 상태를 샘플링해 마지막 구간을 보관하고,
+// 결과 카드와 함께 수면 옆 중계 카메라(측면 로우 앵글)로 0.35배속 자동 루프 재생한다.
+export const REPLAY = {
+  ring: 512,             // 링버퍼 슬롯 수 (60fps 기준 8.5초 · 120fps 기준 4.3초)
+  rate: 0.35,            // 재생 배속 (0.35×)
+  preSec: 2.0,           // 입수 직전까지 되감는 최대 시간(실시간 초)
+  postSec: 0.9,          // 입수 후 수중 잠수 초기까지 보여주는 시간(실시간 초)
+  maxAirY: 24,           // 공중 리플레이 시작 상한 고도(m) — 큰 높이에서도 마지막 입수 구간만 보여준다
+  camFov: 50,
+  badge: 'REPLAY · 0.35×'
 };
 
 // ------------------------------------------------------------------ v4.4/v4.6 제자리 점프(스프링보드 반동 타이밍) 상수

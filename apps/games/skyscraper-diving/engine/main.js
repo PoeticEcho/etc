@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.7 — main.js
+   스카이스크래퍼 다이빙 v4.8 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
@@ -12,8 +12,10 @@
    (v4.7: 스와이프 최적화 — pointermove 는 목표(armTarget)만 기록(DOM 0) → physics 부드러운 추종(1-exp(-k·rawDt))
           · rAF 게이지 DOM 쓰기 임계값(0.005)+transform GPU 합성 · 리본 링버퍼 재사용(GC 0) · touch-action wrapper
           · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우 + ✨ 배지/결과 카드)
+   (v4.8: 올림픽 피니시 리플레이 — 링버퍼 기록 → 결과 카드와 함께 수면 옆 중계 카메라 0.35× 자동 루프 · REPLAY 배지/일시정지/종료
+          · 잠수 깊이(depthM) 물리 + 수중 기포·실시간 깊이 표시 + 결과 카드 '잠수 깊이' · 물 위 3D 러버덕 튜브(+DUCK! 보너스))
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, GRACE, TOD_STORE_KEY, BGM } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, REPLAY, TOD_STORE_KEY, BGM } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
@@ -27,7 +29,7 @@ import {
   initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
   updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
 } from './vfx.js';
-import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo } from './physics.js';
+import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo, depthInfo, depthFromEntry, depthQuality, cancelResultTimer } from './physics.js';
 import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
   gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
@@ -40,6 +42,9 @@ import {
   isSpaceUnlocked, markSpaceUnlocked, onSpaceEntry, onSpaceResult, spaceInfo, setSpaceSyncHook
 } from './space.js';
 import { loadRecords, RECORDS } from './records.js';
+import { replayBegin, replayReset, replayTick, replayMarkEntry, replayStart, replayTogglePause, replayStop, replayFrame, replayStep, replayCamUpdate, replayInfo, REP } from './replay.js';
+import { buildDuck, updateDuck, duckRelocate, duckAtEntry, duckReplayAttach, duckInfo, DUCK_ST } from './duck.js';
+import { spawnBubbleTrail } from './vfx.js';
 
 // ------------------------------------------------------------------ DOM 참조
 const wrapper = document.getElementById('canvasWrapper');
@@ -114,7 +119,18 @@ Object.assign(UI, {
   resCoach: document.getElementById('resCoach'),
   resSpring: document.getElementById('resSpring'),
   // v4.7 0.1초 세이프 결과 배지
-  resGrace: document.getElementById('resGrace')
+  resGrace: document.getElementById('resGrace'),
+  // v4.8 잠수 깊이 · 러버덕 · 리플레이 UI
+  hudDepth: document.getElementById('hud-depth'),
+  hudDepthRow: document.getElementById('hud-depth-row'),
+  resDepthNew: document.getElementById('resDepthNew'),
+  resDuck: document.getElementById('resDuck'),
+  duckToast: document.getElementById('duckToast'),
+  replayBar: document.getElementById('replayBar'),
+  replayPause: document.getElementById('btnReplayPause'),
+  replayStop: document.getElementById('btnReplayStop'),
+  replayPauseTxt: document.getElementById('replayPauseTxt'),
+  replayLoop: document.getElementById('replayLoop')
 });
 S.gameRef = game;
 
@@ -651,6 +667,59 @@ function showSpaceBanner(text, holdMs) {
 HOOKS.domBoom = () => { try { tweenBoomFlash(); tweenBoomBanner(); } catch (e) {} };
 HOOKS.domRingToast = (text) => { try { tweenRingToast(text); } catch (e) {} };
 
+// ------------------------------------------------------------------ v4.8 러버덕 +DUCK! 토스트 (rAF 트윈)
+const DTOAST = { shown: 0 };
+function tweenDuckToast() {
+  const el = UI.duckToast || document.getElementById('duckToast'); if (!el) return;
+  UI.duckToast = el; DTOAST.shown++;
+  el.textContent = DUCK.toast;
+  el.classList.add('show');
+  tweenEl(el, 1500, (e, u) => {
+    let op = 1, sc = 1, ty = 0;
+    if (u < 0.10) { op = u / 0.10; sc = 0.66 + 0.34 * (u / 0.10); }
+    else if (u < 0.22) sc = 1.0 + 0.12 * Math.sin(((u - 0.10) / 0.12) * Math.PI);
+    if (u > 0.74) { op = Math.max(0, 1 - (u - 0.74) / 0.26); ty = -12 * ((u - 0.74) / 0.26); }
+    e.style.opacity = op.toFixed(3);
+    e.style.transform = 'translateX(-50%) scale(' + sc.toFixed(3) + ') translateY(' + ty.toFixed(1) + 'px)';
+  }, (e) => { e.style.opacity = '0'; e.style.transform = ''; e.classList.remove('show'); });
+}
+HOOKS.domDuckToast = () => { try { tweenDuckToast(); } catch (e) {} };
+HOOKS.audioDuck = () => { try { AudioEngine.unlock(); AudioEngine.duckQuack(); } catch (e) {} };
+
+// ------------------------------------------------------------------ v4.8 리플레이 UI 동기화 (REPLAY · 0.35× 바 · 일시정지 · 종료)
+function syncReplayUI() {
+  const on = !!(game.replay && game.replay.active);
+  const bar = UI.replayBar || (UI.replayBar = document.getElementById('replayBar'));
+  if (bar) { bar.classList.toggle('hidden', !on); bar.setAttribute('aria-hidden', on ? 'false' : 'true'); }
+  if (UI.replayPauseTxt) UI.replayPauseTxt.textContent = REP.paused ? '재생' : '일시정지';
+  if (UI.replayPause) { UI.replayPause.classList.toggle('paused', !!REP.paused); UI.replayPause.setAttribute('aria-pressed', REP.paused ? 'true' : 'false'); UI.replayPause.setAttribute('aria-label', REP.paused ? '리플레이 재생' : '리플레이 일시정지'); }
+  if (UI.replayLoop) UI.replayLoop.textContent = REP.loops > 0 ? ('↻ ' + REP.loops) : '';
+  if (UI.hud) {
+    if (on) UI.hud.classList.add('hidden');
+    else if (game.state === 'finished') UI.hud.classList.remove('hidden');
+  }
+}
+HOOKS.replayUI = () => { try { syncReplayUI(); } catch (e) {} };
+HOOKS.replayDuck = () => { try { duckReplayAttach(); tweenDuckToast(); AudioEngine.duckQuack(); } catch (e) {} };
+HOOKS.replaySteam = (wx, splashSize, isRip) => {
+  // 우주 모드 수증기 폭발 입수 재연 — 재생 시점엔 열기(heat)가 식어 있으므로 잠시 열기를 되살려 발동
+  try { const h = game.space.heat; game.space.heat = Math.max(h, 0.5); onSpaceEntry(wx, splashSize, isRip); game.space.heat = h; } catch (e) {}
+};
+
+// ------------------------------------------------------------------ v4.8 실시간 수중 기포 트레일 (다이버가 내려가는 동안 가볍게)
+const UBUB = { acc: 0 };
+function underwaterBubbleTick(rawDt) {
+  if (!W3D.ok || game.state !== 'finished' || game.replay.active || game.surfacing) return;
+  const uw = game.under; if (!uw || uw.depthM <= 0 || uw.t <= 0) return;
+  const st = S.splState; if (!st || st.age < 0) return;
+  UBUB.acc += rawDt || 0.0167;
+  if (UBUB.acc < 0.06) return;
+  UBUB.acc = 0;
+  const wy = (game.diver.y - game.waterLevel) / P.meterScale;   // 수면 아래로 잠긴 깊이(m, 양수)
+  if (wy < 0.25) return;
+  spawnBubbleTrail(pxToWX(game.diver.x), -wy, 0.05, 1 + (Math.random() < 0.5 ? 1 : 0), 1.0);
+}
+
 function startUnlockSequence() {
   // v4.1: 기존 즉시 해금(검증용) — 연출 없이 바로 영구 해금 + 우주 모드 진입
   unlockSpaceNow();
@@ -789,6 +858,7 @@ function boot3D() {
   buildLandmarks();
   initPost();
   initSpace();
+  try { buildDuck(); } catch (e) {}
 
   W3D.ok = true;
   gfxInitUI();
@@ -835,6 +905,9 @@ HOOKS.onReset = (full) => {
   syncSlowUI();
   resetSpaceState();
   syncSpaceUI();
+  // v4.8: 리플레이 기록/재생 리셋 + 러버덕 튜브를 이번 판 착수점 근처로 재배치
+  try { replayReset(); } catch (e) {}
+  try { duckRelocate(); } catch (e) {}
 };
 HOOKS.onReset3D = (H) => {
   if (game.spaceMode) buildSpaceWorld(H); else buildWorld(H, false);
@@ -844,7 +917,7 @@ HOOKS.onReset3D = (H) => {
   setupRings(H);
   updateDiver3(0.016);
 };
-HOOKS.onStartDive3D = () => { CAM.shake = 0; };
+HOOKS.onStartDive3D = () => { CAM.shake = 0; try { replayBegin(); } catch (e) {} };
 HOOKS.onEntry3D = (splashSize, isRip) => {
   const W = S.waterUni;
   const wx = pxToWX(game.diver.x);
@@ -855,7 +928,17 @@ HOOKS.onEntry3D = (splashSize, isRip) => {
   SPLASH.x = wx; SPLASH.z = 0; SPLASH.entered = true;
   spawnSplash3(wx, 0, splashSize, isRip);
   onSpaceEntry(wx, splashSize, isRip);
+  // v4.8: 리플레이 링버퍼에 '이번 프레임이 입수 샘플' 임을 표시 (physics.update 끝에서 replayTick 이 기록)
+  try { replayMarkEntry(game.entry); } catch (e) {}
 };
+// v4.8: physics.update 끝 프레임 콜백 — 리플레이 샘플링(고정 타입드 배열) + 실시간 수중 기포
+HOOKS.onTick = (rawDt) => {
+  try { replayTick(rawDt); } catch (e) {}
+  try { underwaterBubbleTick(rawDt); } catch (e) {}
+};
+HOOKS.duckAtEntry = (wx) => duckAtEntry(wx);
+// v4.8: 결과 카드가 뜨는 순간 리플레이 자동 시작
+HOOKS.onResultShown = () => { if (W3D.ok) { try { replayStart(); } catch (e) {} } };
 HOOKS.onSpaceResult = onSpaceResult;
 HOOKS.updateSpace = updateSpace;
 HOOKS.onSurface = () => {
@@ -879,6 +962,25 @@ HOOKS.audioResult = (mood, isRip, belly) => { AudioEngine.result(mood, isRip, be
 const _camPos = { x: 0, y: 0, z: 14 }, _camLook = { x: 0, y: 0, z: 0 };
 function updateCamera3(rawDt) {
   const camera = RT.camera;
+  // v4.8 올림픽 피니시 리플레이 — 수면 옆 중계 카메라(측면 로우 앵글)로 전환
+  if (game.replay && game.replay.active) {
+    replayCamUpdate(REP.cam);
+    const C = REP.cam;
+    if (!CAM.init) { CAM.x = C.px; CAM.y = C.py; CAM.z = C.pz; CAM.lx = C.tx; CAM.ly = C.ty; CAM.lz = C.tz; CAM.fov = C.fov; CAM.init = true; }
+    CAM.x = damp(CAM.x, C.px, 7.5, rawDt); CAM.y = damp(CAM.y, C.py, 8.5, rawDt); CAM.z = damp(CAM.z, C.pz, 7.5, rawDt);
+    CAM.lx = damp(CAM.lx, C.tx, 9.5, rawDt); CAM.ly = damp(CAM.ly, C.ty, 9.5, rawDt); CAM.lz = damp(CAM.lz, C.tz, 9.5, rawDt);
+    CAM.fov = damp(CAM.fov, C.fov, 6, rawDt);
+    let rx = 0, ry = 0;
+    if (CAM.shake > 0) {
+      const shk = CAM.shake;
+      rx = (Math.random() - 0.5) * shk * 1.6; ry = (Math.random() - 0.5) * shk * 1.6;
+      CAM.shake = Math.max(0, CAM.shake - rawDt * (0.9 + CAM.shake * 1.5));
+    }
+    camera.position.set(CAM.x + rx, CAM.y + ry, CAM.z);
+    camera.lookAt(CAM.lx, CAM.ly, CAM.lz);
+    if (Math.abs(CAM.fov - RT.lastFov) > 0.02) { camera.fov = CAM.fov; camera.updateProjectionMatrix(); RT.lastFov = CAM.fov; }
+    return;
+  }
   const st = game.state;
   const dwx = pxToWX(game.diver.x);
   const dwy = diverVisY();
@@ -978,16 +1080,21 @@ function render3D(rawDt) {
   const dt = FROZEN ? 0 : rawDt;
   S.time += dt;
   const tsc = clamp(game.timeScale, 0.02, 1);
-  S.animT = (S.animT || 0) + dt * tsc;   // 슬로우모션이 물·스플래시 애니메이션에도 적용
+  // v4.8 올림픽 피니시 리플레이: 기록된 다이버 상태를 0.35× 로 재생 (물·스플래시 애니메이션도 같은 배속)
+  const repOn = !!(game.replay && game.replay.active);
+  if (repOn && dt > 0) replayFrame(dt);
+  const animK = repOn ? REPLAY.rate : tsc;
+  S.animT = (S.animT || 0) + dt * animK;   // 슬로우모션이 물·스플래시 애니메이션에도 적용
   gfxAdaptFeed(dt);
   gfxFrame(dt);
   updateDiver3(dt);
   updateCamera3(dt);
   updateAtmosphere3(dt);
   updateAirCut(dt);
-  updateSplash3(dt * tsc);
+  updateSplash3(dt * animK);
   updateParticles3();
   updateTrail3();
+  try { updateDuck(dt); } catch (e) {}
   updateLandmarks();
   try { updateBoardSpring(); } catch (e) {}
   renderMain();
@@ -1113,6 +1220,9 @@ function bindInputs() {
   }, true);
   UI.btnReplay.addEventListener('click', () => resetGame(true));
   UI.btnRestartOverlay.addEventListener('click', () => resetGame(true));
+  // v4.8 리플레이 일시정지/재생 · 리플레이 종료
+  if (UI.replayPause) UI.replayPause.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { replayTogglePause(); } catch (err) {} try { UI.replayPause.blur(); } catch (err) {} });
+  if (UI.replayStop) UI.replayStop.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { replayStop(); } catch (err) {} try { UI.replayStop.blur(); } catch (err) {} });
 
   UI.btnSlow.addEventListener('click', () => {
     game.slowMotion = !game.slowMotion;
@@ -1159,7 +1269,8 @@ function frame(now) {
     let lv = BGM.levels.title, md = 'title';
     if (st === 'diving' || st === 'spring') { lv = BGM.levels.dive; md = 'dive'; }
     else if (st === 'finished') {
-      if ((game.finishT || 0) < BGM.entryDuckSec) { lv = BGM.levels.entry; md = 'entry'; }
+      if (game.replay && game.replay.active) { lv = BGM.levels.replay; md = 'replay'; }   // v4.8 리플레이 중 BGM 추가 덕킹(0.18)
+      else if ((game.finishT || 0) < BGM.entryDuckSec) { lv = BGM.levels.entry; md = 'entry'; }
       else { lv = BGM.levels.result; md = 'result'; }
     }
     AudioEngine.setBgmDuck(lv, md);
@@ -1193,7 +1304,7 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.7',
+  version: 'v4.8',
   get game() { return game; }, P,
   GFX,
   // v4.4 제자리 점프 · 시간대 · 입수각 미니 게이지 · 코칭 검증 핸들
@@ -1275,8 +1386,31 @@ window.__sky = {
   unlockSpace: (enter) => { markSpaceUnlocked(); syncSpaceUI(); if (enter !== false) setSpaceMode(true); return { unlocked: isSpaceUnlocked(), spaceMode: !!game.spaceMode }; },
   spaceMode: (on) => { setSpaceMode(!!on); return !!game.spaceMode; },
   unlocked: () => isSpaceUnlocked(),
-  records: () => ({ bestScore: +RECORDS.bestScore.toFixed(2), bestMach: +RECORDS.bestMach.toFixed(2), maxSpin: +(RECORDS.maxSpin || 0).toFixed(2), maxRingCombo: RECORDS.maxRingCombo }),
-  clearRecords: () => { try { localStorage.removeItem('skyscraper-diving-records-v1'); } catch (e) {} RECORDS.bestScore = 0; RECORDS.bestMach = 0; RECORDS.maxSpin = 0; RECORDS.maxRingCombo = 0; },
+  records: () => ({ bestScore: +RECORDS.bestScore.toFixed(2), bestMach: +RECORDS.bestMach.toFixed(2), maxSpin: +(RECORDS.maxSpin || 0).toFixed(2), maxRingCombo: RECORDS.maxRingCombo, bestDepth: +(RECORDS.bestDepth || 0).toFixed(2) }),
+  clearRecords: () => { try { localStorage.removeItem('skyscraper-diving-records-v1'); } catch (e) {} RECORDS.bestScore = 0; RECORDS.bestMach = 0; RECORDS.maxSpin = 0; RECORDS.maxRingCombo = 0; RECORDS.bestDepth = 0; },
+  // v4.8 올림픽 피니시 리플레이 · 잠수 깊이 · 러버덕 튜브 검증 핸들
+  replay: () => replayInfo(),
+  replayStart: () => { try { return replayStart(); } catch (e) { return String(e); } },
+  replayPause: () => { try { return replayTogglePause(); } catch (e) { return String(e); } },
+  replayStep: (n, dt) => { try { return replayStep(n, dt); } catch (e) { return String(e); } },
+  replayCam: () => { try { replayCamUpdate(REP.cam); return Object.assign({}, REP.cam); } catch (e) { return String(e); } },
+  snapCam: () => { CAM.init = false; return true; },
+  cancelResultTimer: () => cancelResultTimer(),
+  replayStop: () => { try { return replayStop(); } catch (e) { return String(e); } },
+  replayUI: () => {
+    const bar = document.getElementById('replayBar'), pt = document.getElementById('replayPauseTxt'), lp = document.getElementById('replayLoop'), hd = document.getElementById('hud');
+    const b = bar ? bar.getBoundingClientRect() : null;
+    return { barHidden: bar ? bar.classList.contains('hidden') : null, barText: bar ? (bar.innerText || '').replace(/\s+/g, ' ').trim() : null,
+      pauseTxt: pt ? pt.textContent : null, loopTxt: lp ? lp.textContent : null, hudHidden: hd ? hd.classList.contains('hidden') : null,
+      box: b ? { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) } : null };
+  },
+  duck: () => duckInfo(),
+  duckSet: (x, z) => { DUCK_ST.baseX = x; DUCK_ST.baseZ = z; DUCK_ST.phX = 0; DUCK_ST.phZ = 0; DUCK_ST.t = 0; DUCK_ST.riding = false; DUCK_ST.caught = false; DUCK_ST.x = x; DUCK_ST.z = z; if (DUCK_ST.group) { DUCK_ST.group.position.set(x, DUCK.floatY, z); DUCK_ST.group.rotation.set(0, 0, 0); } return duckInfo(); },
+  duckAt: (wx) => duckAtEntry(wx),
+  duckToast: () => { const t = document.getElementById('duckToast'); return { shown: DTOAST.shown, text: t ? t.textContent : null, cls: t ? t.className : null, op: t ? +(parseFloat(t.style.opacity) || 0).toFixed(3) : null }; },
+  depth: () => depthInfo(),
+  depthAt: (deg, vy, arm, pose) => +depthFromEntry(evaluateEntry(deg * Math.PI / 180), vy == null ? 11.36 : vy, arm == null ? 0 : arm, pose == null ? 0 : pose).toFixed(3),
+  depthQuality: (deg) => +depthQuality(evaluateEntry(deg * Math.PI / 180)).toFixed(4),
   gfx: {
     keys: GFX_KEYS, meta: GFX_META, steps: GFX_STEPS, state: GFX, adapt: GFX_ADAPT,
     all: gfxAll, recommended: gfxRecommended, recompute: gfxRecompute, apply: gfxApply,
@@ -1348,6 +1482,7 @@ window.__sky = {
     surface: () => AudioEngine.surface(),
     result: (mood, isRip, belly) => AudioEngine.result(mood || 'happy', !!isRip, !!belly),
     ringChime: (combo) => AudioEngine.ringChime(combo == null ? 1 : combo),
+    duckQuack: () => AudioEngine.duckQuack(),
     sonicBoom: () => AudioEngine.sonicBoom(),
     unlockFanfare: () => AudioEngine.unlockFanfare(),
     unlockTick: (n) => AudioEngine.unlockTick(n == null ? 3 : n),

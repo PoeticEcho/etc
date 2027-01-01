@@ -37,7 +37,9 @@ const S = {
   // v4.0 우주/재진입/소닉붐/링/해금/수증기 카운터
   sonicBooms: 0, ringChimes: 0, unlocks: 0, steams: 0, unlockTicks: 0, lastTick: null, lastSonic: null, lastRing: null,
   // v4.4 제자리 점프(스프링보드 반동) 스프링 사운드 카운터
-  springJumps: 0, lastSpring: null
+  springJumps: 0, lastSpring: null,
+  // v4.8 러버덕 튜브 통과 — 꽥꽥 + 차임
+  duckQuacks: 0, lastDuck: null
 };
 
 const WET_OUT = 0.42;       // 야외 리버브 기본 웻 레벨
@@ -372,6 +374,38 @@ export const AudioEngine = {
       this._noiseBurst({ t: t + 0.02, dur: 0.22, type: 'white', ftype: 'highpass', f0: 6000, f1: 9000, q: 0.7, gain: 0.03, attack: 0.02 });
       S.ringChimes++; S.lastRing = { combo: c, base: +base.toFixed(1), at: Date.now() };
     } catch (e) { S.errors++; }
+  },
+
+  // ---- v4.8 러버덕 튜브 통과: 경쾌한 "꽥-꽥!" (나무 밴드패스 스윕) + 밝은 차임
+  duckQuack() {
+    if (!this._ensure()) return false;
+    this.unlock();
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    try {
+      const quack = (ts, f0, f1, dur, gain) => {
+        const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f0, ts);
+        osc.frequency.exponentialRampToValueAtTime(f1, ts + dur * 0.86);
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(f0 * 2.4, ts); bp.Q.value = 3.4;
+        bp.frequency.exponentialRampToValueAtTime(f1 * 2.1, ts + dur);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, ts);
+        g.gain.exponentialRampToValueAtTime(gain, ts + 0.012);
+        g.gain.exponentialRampToValueAtTime(gain * 0.55, ts + dur * 0.55);
+        g.gain.exponentialRampToValueAtTime(0.0001, ts + dur);
+        osc.connect(bp); bp.connect(g); g.connect(this.bus);
+        osc.start(ts); osc.stop(ts + dur + 0.03);
+        S.nodes += 3;
+      };
+      quack(t, 560, 330, 0.16, 0.15);          // 꽥!
+      quack(t + 0.19, 620, 350, 0.18, 0.13);   // 꽥!
+      this._bell({ t: t + 0.02, f0: 987.77, dur: 0.5, gain: 0.05 });
+      this._bell({ t: t + 0.11, f0: 1318.51, dur: 0.55, gain: 0.045 });
+      this._noiseBurst({ t: t + 0.01, dur: 0.2, type: 'white', ftype: 'highpass', f0: 5200, f1: 8000, q: 0.7, gain: 0.02, attack: 0.02 });
+      S.duckQuacks++; S.lastDuck = { at: Date.now() };
+    } catch (e) { S.errors++; }
+    return true;
   },
 
   // ---- v4.1 850m 홀드 해금 카운트다운 틱: 3→2→1 한 칸씩 올라가는 맥박 블립 (짧은 트라이앵글 + 벨 + 공기 틱)
@@ -1101,7 +1135,7 @@ export const AudioEngine = {
   },
 
   // ---- 검증/디버그용
-  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, unlockTicks: S.unlockTicks, lastTick: S.lastTick, lastSonic: S.lastSonic, lastRing: S.lastRing, springJumps: S.springJumps, lastSpring: S.lastSpring }; },
+  stats() { return { nodes: S.nodes, whooshes: S.whooshes, bubbles: S.bubbles, surfaces: S.surfaces, results: S.results, errors: S.errors, grains: this._grains, splashes: S.splashes.slice(), lastSplash: S.lastSplash, underOn: S.underOn, windOn: S.windOn, sonicBooms: S.sonicBooms, ringChimes: S.ringChimes, unlocks: S.unlocks, steams: S.steams, unlockTicks: S.unlockTicks, lastTick: S.lastTick, lastSonic: S.lastSonic, lastRing: S.lastRing, springJumps: S.springJumps, lastSpring: S.lastSpring, duckQuacks: S.duckQuacks, lastDuck: S.lastDuck }; },
   info() {
     let windGain = 0, windFreq = 0, masterGain = 0, muffleFreq = 0, ctxState = 'none';
     let wetGain = 0, dryGain = 0, revSend = 0, irLen = 0, hasConv = false, convolverBuf = false;

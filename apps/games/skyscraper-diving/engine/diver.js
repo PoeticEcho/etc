@@ -472,7 +472,8 @@ export function buildDiver() {
 export function poseDiver(dt) {
   const D = S.diver; if (!D) return;
   const p = game.diver.poseFactor, t = S.time;
-  const st = game.state;
+  // v4.8: 리플레이 중에는 'finished' 리액션 포즈 대신 낙하(다이빙) 포즈를 기록값(poseFactor·armSpread)으로 재현한다
+  const st = (game.replay && game.replay.active) ? 'diving' : game.state;
   const mood = (game.entry && game.entry.mood) || 'focus';
   const belly = !!(game.entry && game.entry.bellyflop);
   let hip, knee, ankle, waistT, headT;
@@ -622,7 +623,7 @@ export function updateDiver3(rawDt) {
   D.root.rotation.z = -game.diver.angle;
   // 수면 부상 후에는 카메라(정면) 쪽으로 몸을 돌려 표정을 보여준다
   let yawT = 0;
-  if (game.state === 'finished' && game.surfacing && camera) {
+  if (game.state === 'finished' && game.surfacing && camera && !(game.replay && game.replay.active)) {
     const ddx = camera.position.x - D.root.position.x, ddz = camera.position.z - D.root.position.z;
     yawT = Math.atan2(-ddz, ddx);
   }

@@ -155,6 +155,24 @@ export function spawnSplash3(x, z, splashSize, isRip) {
   }
 }
 
+// v4.8 수중 기포 트레일 — 다이버가 잠수하는 동안 가벼운 기포를 다이버 위치에서 띄운다 (S.splList k=2 재사용)
+export function spawnBubbleTrail(x, y, z, n, scale) {
+  const L = S.splList, st = S.splState;
+  if (!L || !st || st.age < 0 || L.length > 1400) return 0;
+  let c = 0;
+  const sc = scale == null ? 1 : scale;
+  for (let i = 0; i < (n | 0); i++) {
+    L.push({
+      k: 2, x: x + (Math.random() - 0.5) * 0.55, y: y + (Math.random() - 0.5) * 0.45, z: z + (Math.random() - 0.5) * 0.55,
+      vx: (Math.random() - 0.5) * 0.30, vy: 0.55 + Math.random() * 0.95, vz: (Math.random() - 0.5) * 0.30,
+      age: 0, life: 9, size: (0.035 + Math.random() * 0.085) * sc, r: 0.78, g: 0.94, b: 1.0,
+      a: 0.42 + 0.34 * Math.random(), delay: 0, wob: Math.random() * TAU, wf: 3 + Math.random() * 4, alpha: 0
+    });
+    c++;
+  }
+  return c;
+}
+
 export function updateSplash3(sdt) {
   const fx = S.splFX; if (!fx) return;
   const renderer = RT.renderer, camera = RT.camera;

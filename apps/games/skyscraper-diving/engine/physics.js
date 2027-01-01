@@ -4,8 +4,9 @@
    + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
    + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
    + v4.7: 팔 벌림 목표(armTarget) 부드러운 추종(1-exp(-k·rawDt)) · '0.1초 봐주는 룰' 세이프 윈도우(2×PERFECT 보상)
+   + v4.8: 잠수 깊이(depthM) 물리 모델 · 수중 감속 하강 프로필 · 러버덕 튜브 통과 보너스 · 리플레이 재생 중 물리 정지
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 import { updateRecords, recordsText } from './records.js';
 
@@ -18,6 +19,10 @@ export let game = {
   spaceMode: false,             // v4.0 히든 우주 모드
   // v4.4 제자리 점프(스프링보드 반동 타이밍) 상태
   spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0, perfects: 0 },
+  // v4.8 리플레이 재생 상태(재생 중에는 finished 물리·리액션을 멈추고 기록된 다이버 상태를 그린다) — replay.js 가 갱신
+  replay: { active: false, paused: false },
+  // v4.8 수중 하강 프로필(입수 시 depthM 으로부터 계산) — 물리 상태
+  under: { depthM: 0, d0: 0, y0: 0, travelPx: 0, T: 1, t: 0, done: false },
   // v4.7 '0.1초 봐주는 룰' — 제자리 점프 2×PERFECT 보상 세이프 윈도우
   grace: { active: false, saved: false, windowSec: GRACE.windowSec, windowUnits: GRACE.windowUnits, rawErrDeg: null, savedErrDeg: null, rawScore: null, savedScore: null, samples: 0, bestLagSec: null },
   space: { heat: 0, maxMach: 0, sonicDone: false, charred: false, steam: null, spins: 0 },
@@ -118,6 +123,9 @@ export function resetGame(fullReset = true) {
   game.diveClock = 0;
   // v4.4 제자리 점프 상태 초기화
   Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0, perfects: 0 });
+  // v4.8 잠수 깊이 프로필 초기화
+  Object.assign(game.under, { depthM: 0, d0: 0, y0: 0, travelPx: 0, T: 1, t: 0, done: false });
+  game.replay.active = false; game.replay.paused = false;
   // v4.7 0.1초 세이프 초기화
   graceReset();
   Object.assign(game.grace, { active: false, saved: false, rawErrDeg: null, savedErrDeg: null, rawScore: null, savedScore: null, samples: 0, bestLagSec: null });
@@ -437,57 +445,60 @@ export function update(rawDt) {
     UI.hudRot.innerText = game.diver.poseFactor > 0.8 ? "TUCK" : (game.diver.poseFactor < 0.2 ? "LAYOUT" : "PIKE");
 
   } else if (game.state === 'finished') {
-    // --- 리얼한 수중 물리 ---
-    game.finishT += (rawDt || 0.01667);
-    if (!game.surfacing) {
-      // v3.1: 수중 항력도 dt 스케일 — 저속모드에서도 같은 깊이·같은 궤적으로 가라앉는다
-      game.diver.vx *= Math.pow(0.9, dt);
-      let drag = (game.diver.vy > 0) ? P.waterEntryDrag : P.waterDragBase;
-      game.diver.vy *= Math.pow(drag, dt);
-      game.diver.vy -= P.buoyancy * dt; // 부력은 항상 위로 작용
-      game.diver.x += game.diver.vx * dt;
-      game.diver.y += game.diver.vy * dt;
-      game.diver.angularVel *= Math.pow(0.8, dt);
-      game.diver.angle += game.diver.angularVel * dt;
-      // 최대 수심 체크 + v3.0 수영장 바닥 충돌 (수영장 깊이 13m)
-      let currentDepth = (game.diver.y - game.waterLevel) / P.meterScale;
-      if (currentDepth > POOL.maxDepthM) {
-        game.diver.y = game.waterLevel + POOL.maxDepthM * P.meterScale;
-        if (game.diver.vy > 0) game.diver.vy = 0;
-        currentDepth = POOL.maxDepthM;
+    // --- v4.8 수중 잠수 깊이 프로필 + 수면 부상 ---
+    //  리플레이 재생 중(game.replay.active)에는 물리·리액션을 멈추고 replay.js 가 기록된 다이버 상태를 그린다.
+    if (!(game.replay && game.replay.active)) {
+      game.finishT += (rawDt || 0.01667);
+      if (!game.surfacing) {
+        // 수평 이동·회전은 기존처럼 수중 항력으로 감쇠 (dt 스케일 — 저속모드에서도 같은 궤적)
+        game.diver.vx *= Math.pow(0.9, dt);
+        game.diver.x += game.diver.vx * dt;
+        game.diver.angularVel *= Math.pow(0.8, dt);
+        game.diver.angle += game.diver.angularVel * dt;
+        // v4.8: 입수 시 depthM 으로 계산한 감속 하강 곡선 — y(τ) = y0 + travelPx·(1−(1−τ)²), τ = t/T (게임 dt 단위)
+        const uw = game.under;
+        uw.t += dt;
+        const tau = clamp(uw.t / uw.T, 0, 1);
+        const ee = 1 - (1 - tau) * (1 - tau);
+        game.diver.y = uw.y0 + uw.travelPx * ee;
+        uw.done = tau >= 1;
+        game.diver.vy = uw.done ? 0 : (2 * uw.travelPx / uw.T) * (1 - tau);
+        // 최대 수심 체크 + 수영장 바닥 안전 클램프 (수영장 깊이 13m)
+        let currentDepth = (game.diver.y - game.waterLevel) / P.meterScale;
+        if (currentDepth > POOL.maxDepthM) { game.diver.y = game.waterLevel + POOL.maxDepthM * P.meterScale; currentDepth = POOL.maxDepthM; game.diver.vy = 0; uw.done = true; }
+        if (currentDepth > game.diver.maxDepth) game.diver.maxDepth = currentDepth;
+        // 수심 게이지 업데이트 (목표 depthM 대비)
+        if (game.diver.maxDepth > 0) {
+          const p = Math.min(100, (currentDepth / Math.max(0.01, uw.depthM)) * 100);
+          UI.depthGauge.style.width = `${p}%`;
+        }
+        // 하강이 끝나면(또는 비상 상한 2.4초) 부력 상승(수면 리액션)으로 전환
+        if (game.finishT > 0.9 && (uw.done || game.finishT > 2.4)) startSurfacing();
       }
-      if (currentDepth > game.diver.maxDepth) game.diver.maxDepth = currentDepth;
-      // 수면 위로 올라오면 둥둥 뜨게
-      if (game.diver.y < game.waterLevel + 10 && game.diver.vy < 0) {
-        game.diver.y = game.waterLevel + 10;
-        game.diver.vy = 0;
+      if (game.surfacing) {
+        // 부력으로 수면 위까지 떠올라 상반신을 내밀고 직립·둥둥 (살아 있는 마무리)
+        const tt = game.finishT - game.surfT0;
+        const e = 1 - Math.pow(1 - clamp(tt / game.surfDur, 0, 1), 3);
+        game.surfK = e;
+        const surfPx = game.waterLevel + 6;         // 루트가 수면 아래 0.30m → 가슴 위가 물 밖으로
+        const bt = tt - game.surfDur;
+        const bob = bt > 0 ? Math.sin(bt * 2.25) * 2.6 * Math.min(1, bt * 2.5) : 0;
+        game.diver.y = lerp(game.surfFromY, surfPx, e) + bob;
+        game.diver.angle = game.surfFromAngle * (1 - e);   // 몸을 세워 직립
+        game.diver.vx = 0; game.diver.vy = 0; game.diver.angularVel = 0;
+        UI.depthGauge.style.width = '0%';
       }
-      // 수심 게이지 업데이트
-      if (game.diver.maxDepth > 0) {
-        let p = Math.min(100, (currentDepth / game.diver.maxDepth) * 100);
-        UI.depthGauge.style.width = `${p}%`;
-      }
-      // 하강이 거의 끝나면 부력 상승(수면 리액션)으로 전환
-      if (game.finishT > 0.9 && (game.diver.vy <= 1.6 || game.finishT > 2.4)) startSurfacing();
-    }
-    if (game.surfacing) {
-      // 부력으로 수면 위까지 떠올라 상반신을 내밀고 직립·둥둥 (살아 있는 마무리)
-      const tt = game.finishT - game.surfT0;
-      const e = 1 - Math.pow(1 - clamp(tt / game.surfDur, 0, 1), 3);
-      game.surfK = e;
-      const surfPx = game.waterLevel + 6;         // 루트가 수면 아래 0.30m → 가슴 위가 물 밖으로
-      const bt = tt - game.surfDur;
-      const bob = bt > 0 ? Math.sin(bt * 2.25) * 2.6 * Math.min(1, bt * 2.5) : 0;
-      game.diver.y = lerp(game.surfFromY, surfPx, e) + bob;
-      game.diver.angle = game.surfFromAngle * (1 - e);   // 몸을 세워 직립
-      game.diver.vx = 0; game.diver.vy = 0; game.diver.angularVel = 0;
-      UI.depthGauge.style.width = '0%';
     }
   }
 
   updateParticles(dt);
   updateHUDText();
+  // v4.8: 프레임 끝 콜백 — 리플레이 링버퍼 샘플링(고정 타입드 배열 · 객체 할당 0)
+  if (HOOKS.onTick) { try { HOOKS.onTick(rawDt, dt); } catch (e) {} }
 }
+
+// HUD 깊이 표시 캐시 (같은 글자 반복 DOM 쓰기 방지)
+const HUD_D = { depthShown: false, depthTxt: '' };
 
 // 입수 스플래시 등급 (사운드 4단계와 동일 기준)
 export function splashTier(rawScore, deg) {
@@ -540,6 +551,42 @@ export const BODY_EXT = { head: 0.84, foot: 1.12, radius: 0.19 };
 export function bodyLowY(a) {
   const hy = Math.cos(a);
   return Math.min(hy * BODY_EXT.head, -hy * BODY_EXT.foot, -BODY_EXT.radius);
+}
+
+// ------------------------------------------------------------------ v4.8 잠수 깊이(depthM) 물리 모델
+// 입수각 오차(E) · 입수 속도 vy(px/dt) · 포즈(armSpread, poseFactor) 로 최대 잠수 깊이(m)를 구한다.
+//   · 깊이는 입수 속도의 거듭제곱(exp 0.49)에 비례 — 수중 저항 감속이 커서 속도가 2배여도 깊이는 1.4배 수준.
+//   · 입수각 품질 q: 머리부터 수직 1.0 → 20° 0.88 → 39° 0.6 · 배치기/등치기(≥40°) 0.34→0.14 · 발부터 수직 0.42
+//   · 포즈: 유선형(armSpread 0)이 가장 깊고, 대자(armSpread 1)는 ×0.66 · TUCK 웅크림은 ×(1+0.06·pose)
+export function depthQuality(E) {
+  if (!E) return 0.15;
+  if (E.flat) return lerp(DEPTH.qFlatNear, DEPTH.qFlatFar, smoothstep(40, 88, E.tiltDeg));
+  if (E.headFirst) return Math.pow(Math.max(0, Math.cos(E.errDeg * Math.PI / 180)), DEPTH.qHeadExp);
+  if (E.feetFirst) return DEPTH.qFeet * Math.pow(Math.max(0, Math.cos(E.tiltDeg * Math.PI / 180)), DEPTH.qFeetExp);
+  return 0.15;
+}
+export function depthFromEntry(E, vyPxPerDt, armSpread, poseFactor) {
+  const vMs = Math.abs(vyPxPerDt || 0) * 60 / P.meterScale;          // px/dt → m/s (게임 스케일)
+  const q = depthQuality(E);
+  const poseK = (1 - DEPTH.armK * clamp(armSpread || 0, 0, 1)) * (1 + DEPTH.poseK * clamp(poseFactor || 0, 0, 1));
+  const d = DEPTH.k * Math.pow(Math.max(vMs, 1) / DEPTH.vRef, DEPTH.exp) * q * poseK;
+  return clamp(d, DEPTH.min, Math.min(DEPTH.max, POOL.maxDepthM));
+}
+// 입수 순간 호출 — depthM 과 함께 수중 하강 프로필(감속 곡선) 파라미터를 game.under 에 확정한다.
+function setupUnderwater(E, vyAtEntry) {
+  const dv = game.diver;
+  const depthM = depthFromEntry(E, vyAtEntry, dv.armSpread || 0, dv.poseFactor || 0);
+  const d0 = (dv.y - game.waterLevel) / P.meterScale;               // 입수 순간 골반 깊이(리딩 엣지 보정 포함)
+  const travelM = Math.max(0.12, depthM - d0);
+  const T = clamp(DEPTH.T0 + DEPTH.T1 * depthM, DEPTH.Tmin, DEPTH.Tmax);
+  Object.assign(game.under, { depthM, d0, y0: dv.y, travelPx: travelM * P.meterScale, T, t: 0, done: false });
+  return game.under;
+}
+export function depthInfo() {
+  const u = game.under, dv = game.diver;
+  const cur = game.state === 'finished' ? Math.max(0, (dv.y - game.waterLevel) / P.meterScale) : 0;
+  return { depthM: +u.depthM.toFixed(2), d0: +u.d0.toFixed(2), T: +u.T.toFixed(2), t: +u.t.toFixed(2), done: !!u.done,
+    maxDepth: +dv.maxDepth.toFixed(2), current: +cur.toFixed(2), surfacing: !!game.surfacing };
 }
 
 // v4.4 결과 1줄 코칭 — evaluateEntry 결과(E)와 입수각 오차 deg로 플레이어 눈높이의 한 줄 조언을 고른다.
@@ -595,6 +642,16 @@ export function handleEntry() {
   const score = E.score;
   const isRipEntry = E.headFirst && rawScore > 8.5;
 
+  // v4.8 잠수 깊이(depthM): 입수각·입수 속도·포즈 → 최대 잠수 깊이 + 수중 감속 하강 프로필(game.under)
+  const entryVy = Math.abs(game.diver.vy);
+  const underSetup = setupUnderwater(E, entryVy);
+  const depthM = underSetup.depthM;
+  // v4.8 러버덕 튜브 통과 판정 — 입수 지점(수면 x)이 튜브 중심 반경(catchR) 안이면 통과(+DUCK!)
+  const wxEntry = pxToWX(game.diver.x);
+  const duckPass = HOOKS.duckAtEntry ? HOOKS.duckAtEntry(wxEntry) : null;
+  const duckPassed = !!(duckPass && duckPass.passed);
+  const duckBonus = duckPassed ? DUCK.bonus : 0;
+
   let comment = "", splashSize = 0, mood, reaction, badge;
   if (E.headFirst && rawScore >= 8.0) {
     mood = 'happy'; splashSize = isRipEntry ? 20 : 55;
@@ -642,13 +699,17 @@ export function handleEntry() {
   game.entry = {
     score: rawScore, scoreShown: score, diffDeg: deg, tiltDeg: Math.round(E.tiltDeg), spineBendDeg: +(spineBend * 180 / Math.PI).toFixed(1),
     isRipEntry, mood, bellyflop, backflop: E.flat && E.backFlop, flat: E.flat, feetFirst: E.feetFirst, reaction, badge,
-    space, charred, steam, flopType: E.flopType,
+    splashSize, space, charred, steam, flopType: E.flopType,
     coach: coachText, springBonus, springGrade, springText: springBonus > 0 ? ('도약 +' + Math.round(springBonus * 100) + '%') : '',
     // v4.7 '0.1초 봐주는 룰' 결과 (보상 없음 / 미발동이면 graceSaved=false, rawErrDeg 그대로 채점)
     graceActive: !!game.grace.active, graceSaved, graceRawDeg: Math.round(rawErrDeg), graceSavedDeg: deg,
     graceRawErrDeg: +rawErrDeg.toFixed(2), graceSavedErrDeg: +E.errDeg.toFixed(2),
     graceRawScore: game.grace.rawScore == null ? null : +game.grace.rawScore.toFixed(3), graceSavedScore: graceSaved ? +score.toFixed(3) : null,
-    graceLagSec: game.grace.bestLagSec == null ? null : +game.grace.bestLagSec.toFixed(3)
+    graceLagSec: game.grace.bestLagSec == null ? null : +game.grace.bestLagSec.toFixed(3),
+    // v4.8 잠수 깊이 + 러버덕 튜브
+    depthM: +depthM.toFixed(2), entryVy: +entryVy.toFixed(2),
+    duckPassed, duckBonus, duckDist: duckPass ? +duckPass.dist.toFixed(2) : null,
+    duckX: duckPass ? +duckPass.x.toFixed(2) : null, duckZ: duckPass ? +duckPass.z.toFixed(2) : null
   };
   const entryRef = game.entry;
   if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType, charred);
@@ -671,9 +732,10 @@ export function handleEntry() {
   }, 140);
 
   // 결과창은 다이버가 수면 위로 떠올라 표정을 보여줄 때 띄운다
-  setTimeout(() => {
+  game.resultTimer = setTimeout(() => {
     if (game.state !== 'finished' || game.entry !== entryRef) return;
-    UI.scoreText.innerText = score.toFixed(1);
+    // v4.8: 러버덕 통과 보너스(+1.0점)는 점수에 가산되어 표시된다
+    UI.scoreText.innerText = (score + duckBonus).toFixed(1);
     UI.scoreComment.innerText = comment;
     UI.scoreComment.className = isRipEntry ? "rip" : "";
     UI.scoreComment.classList.toggle('rip', isRipEntry);
@@ -681,6 +743,14 @@ export function handleEntry() {
     if (UI.resBadge) UI.resBadge.innerText = badge;
 
     UI.resAngle.innerText = `${deg}°`;
+    // v4.8 잠수 깊이 지표 (기존 '최대 수심' 자리를 물리 모델 depthM 으로 대체) + 최고 기록 갱신 표기
+    if (UI.resDepth) UI.resDepth.innerText = depthM.toFixed(1) + 'm';
+    if (UI.resDepthNew) UI.resDepthNew.classList.add('hidden');
+    // v4.8 러버덕 튜브 통과 배지
+    if (UI.resDuck) {
+      UI.resDuck.classList.toggle('hidden', !duckPassed);
+      UI.resDuck.innerText = duckPassed ? ('🦆 러버덕 튜브 통과! +' + DUCK.bonus.toFixed(1) + '점') : '';
+    }
     // v4.4 결과 1줄 코칭 + 도약 보너스 배지
     if (UI.resCoach) UI.resCoach.innerText = entryRef.coach || coachFor(E, deg);
     if (UI.resSpring) {
@@ -694,19 +764,15 @@ export function handleEntry() {
       UI.resGrace.innerText = entryRef.graceSaved ? ('✨ 0.1초 세이프 발동! (' + entryRef.graceRawDeg + '° → ' + entryRef.graceSavedDeg + '°)') : '';
     }
 
-    // 수심 업데이트 루프에서 최종 수심 갱신하도록 함
-    const checkDepthInterval = setInterval(() => {
-      UI.resDepth.innerText = `${game.diver.maxDepth.toFixed(1)}m`;
-      // 속도가 0에 가까워지거나 다시 올라오면 인터벌 종료
-      if (game.diver.vy <= 0) clearInterval(checkDepthInterval);
-    }, 100);
-
     UI.scorePanel.classList.remove('hidden');
     UI.btnRestartOverlay.classList.add('hidden');
     // v4.0 최고 기록(점수·마하·회전·링 콤보) + 링 보너스 — 결과 카드 하단 컴팩트 노출
     try {
-      const rec = updateRecords({ score: rawScore, mach: game.space.maxMach || 0, spins: game.space.spins || 0, ringCombo: game.rings.best || 0 });
+      const rec = updateRecords({ score: rawScore, mach: game.space.maxMach || 0, spins: game.space.spins || 0, ringCombo: game.rings.best || 0, depth: depthM });
       if (UI.resRecords) UI.resRecords.innerText = recordsText(rec.records) + (rec.newBest.length ? ' 🆕' : '');
+      // v4.8: 잠수 깊이 최고 기록 갱신 시 지표 옆에 🆕 최고! 보조 표기
+      if (UI.resDepthNew) UI.resDepthNew.classList.toggle('hidden', rec.newBest.indexOf('depth') < 0);
+      if (entryRef) { entryRef.depthNew = rec.newBest.indexOf('depth') >= 0; entryRef.newBest = rec.newBest.slice(); }
       if (UI.resBonus) {
         UI.resBonus.classList.toggle('hidden', !(game.rings.total > 0));
         if (UI.resRings) UI.resRings.innerText = game.rings.passed + '/' + game.rings.total;
@@ -715,8 +781,13 @@ export function handleEntry() {
     } catch (e) {}
     if (space && HOOKS.onSpaceResult) HOOKS.onSpaceResult(mood, E.flopType, isRipEntry);
     if (HOOKS.audioResult) HOOKS.audioResult(mood, isRipEntry, bellyflop);
+    // v4.8: 결과 카드 표시와 동시에 올림픽 피니시 리플레이 자동 시작
+    if (HOOKS.onResultShown) { try { HOOKS.onResultShown(entryRef); } catch (e) {} }
   }, 2500); // 깊게 들어가므로 딜레이를 줌
 }
+
+// v4.8 검증용: 예약된 결과 카드 타이머 취소 (테스트가 결정적 스텝으로 화면을 캡처할 때 사용)
+export function cancelResultTimer() { try { if (game.resultTimer) { clearTimeout(game.resultTimer); game.resultTimer = 0; } } catch (e) {} return true; }
 
 export function createWorthingtonJet(x, y) {
   game.delayedEffects.push({
@@ -787,6 +858,16 @@ export function updateParticles(dt) {
 }
 
 export function updateHUDText() {
+  // v4.8 실시간 잠수 깊이 표시 (수중 하강·부상 중에만 — 예: '깊이 3.4m') · 값이 바뀔 때만 DOM 쓰기
+  if (UI.hudDepth && UI.hudDepthRow) {
+    const curD = (game.diver.y - game.waterLevel) / P.meterScale;
+    const show = game.state === 'finished' && !(game.replay && game.replay.active) && curD > 0.05;
+    if (show !== HUD_D.depthShown) { UI.hudDepthRow.classList.toggle('hidden', !show); HUD_D.depthShown = show; }
+    if (show) {
+      const txt = curD.toFixed(1) + 'm';
+      if (txt !== HUD_D.depthTxt) { UI.hudDepth.innerText = txt; HUD_D.depthTxt = txt; }
+    }
+  }
   if (game.spaceMode) {
     // v4.0 우주 모드 HUD: 압축 고도(100,000m→0m) · 마하 · 열기 게이지
     const h3 = clamp((game.waterLevel - game.diver.y) / P.meterScale, 0, SPACE.simH);
