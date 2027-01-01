@@ -30,7 +30,8 @@ const TOD_RAW = {
     starLo: 0, starHi: 1, cloudCol: 0xffffff, cloudHi: 0xffffff,
     sunSpriteCol: 0xfff0c0, sunSpriteI: 0.85, sunSpriteS: 300,
     exposure: 0.92, gradeTop: 0xfff0d0, gradeBot: 0x6fb0ff,
-    waterDeep: 0x06386a, waterShallow: 0x2aa4ea, waterPool: 0x1f9ad0, poolLight: 0, fogMul: 1.0
+    waterDeep: 0x06386a, waterShallow: 0x2aa4ea, waterPool: 0x1f9ad0, poolLight: 0, fogMul: 1.0,
+    hazeDensity: 0.00007, hazeScale: 175, hazeMul: 1.0
   },
   sunset: {
     topLo: 0x1b1d5c, topHi: 0x0a0d2e, midLo: 0xc2556c, midHi: 0x3a2060, botLo: 0xffb262, botHi: 0xd8604e,
@@ -40,7 +41,8 @@ const TOD_RAW = {
     starLo: 0.10, starHi: 1, cloudCol: 0xffc0a0, cloudHi: 0xd8707a,
     sunSpriteCol: 0xffb060, sunSpriteI: 0.95, sunSpriteS: 360,
     exposure: 0.95, gradeTop: 0xffc890, gradeBot: 0x7a4a9a,
-    waterDeep: 0x241646, waterShallow: 0x9a4a5e, waterPool: 0x3f7aa8, poolLight: 0.15, fogMul: 1.12
+    waterDeep: 0x241646, waterShallow: 0x9a4a5e, waterPool: 0x3f7aa8, poolLight: 0.15, fogMul: 1.12,
+    hazeDensity: 0.00015, hazeScale: 150, hazeMul: 1.0
   },
   night: {
     topLo: 0x04081e, topHi: 0x01030b, midLo: 0x0a1840, midHi: 0x030818, botLo: 0x1f3168, botHi: 0x0b1838,
@@ -50,7 +52,8 @@ const TOD_RAW = {
     starLo: 0.55, starHi: 1, cloudCol: 0x2a3558, cloudHi: 0x1c2640,
     sunSpriteCol: 0xdce8ff, sunSpriteI: 0.72, sunSpriteS: 170,
     exposure: 0.98, gradeTop: 0x2c3e86, gradeBot: 0x0a1230,
-    waterDeep: 0x02102c, waterShallow: 0x0d3a6c, waterPool: 0x1470a8, poolLight: 0.8, fogMul: 1.0
+    waterDeep: 0x02102c, waterShallow: 0x0d3a6c, waterPool: 0x1470a8, poolLight: 0.8, fogMul: 1.0,
+    hazeDensity: 0.00008, hazeScale: 200, hazeMul: 1.0
   }
 };
 
@@ -59,7 +62,7 @@ const TOD_RAW = {
 const TOD_EMIS = {
   day: { glass: 1.25, city: 0.30, cityGlass: 0.36, cityConc: 0.34, cityRes: 0.32, lotte: 0.42, lotteCrown: 0.35, burj: 0.45, gold: 1.4, flame: 1.5, flameMid: 1.75, eiffel: 0.0, eiffelStone: 0.0, patina: 0.0, patinaDark: 0.0, poolGlow: 0.0 },
   sunset: { glass: 1.5, city: 0.75, cityGlass: 0.85, cityConc: 0.7, cityRes: 0.65, lotte: 0.9, lotteCrown: 0.7, burj: 0.95, gold: 1.8, flame: 2.2, flameMid: 2.4, eiffel: 0.1, eiffelStone: 0.05, patina: 0.05, patinaDark: 0.04, poolGlow: 0.06 },
-  night: { glass: 2.0, city: 2.6, cityGlass: 2.4, cityConc: 2.1, cityRes: 2.2, lotte: 2.6, lotteCrown: 2.0, burj: 2.4, gold: 2.6, flame: 4.2, flameMid: 4.0, eiffel: 0.9, eiffelStone: 0.42, patina: 0.3, patinaDark: 0.3, poolGlow: 0.7 }
+  night: { glass: 3.6, city: 4.6, cityGlass: 4.4, cityConc: 3.6, cityRes: 3.9, lotte: 4.4, lotteCrown: 3.4, burj: 4.2, gold: 4.0, flame: 6.0, flameMid: 5.6, eiffel: 2.6, eiffelStone: 1.2, patina: 0.7, patinaDark: 0.7, poolGlow: 0.7 }
 };
 
 const TOD_PAL_CACHE = {};
@@ -72,7 +75,7 @@ function todPal(key) {
   const p = { key: k, label: TOD_INFO[k].label, icon: TOD_INFO[k].icon, env: TOD_INFO[k].env };
   for (const n of ['topLo', 'topHi', 'midLo', 'midHi', 'botLo', 'botHi', 'gndLo', 'gndHi', 'fogLo', 'fogHi', 'sunCol', 'hemiCol', 'hemiGnd', 'dirCol', 'rimCol', 'cloudCol', 'cloudHi', 'sunSpriteCol', 'gradeTop', 'gradeBot', 'waterDeep', 'waterShallow', 'waterPool']) p[n] = col(r[n]);
   p.sunDir = dir(r.sunDir); p.skySun = dir(r.skySun);
-  for (const n of ['hemiI', 'dirI', 'rimI', 'starLo', 'starHi', 'sunSpriteI', 'sunSpriteS', 'exposure', 'poolLight', 'fogMul']) p[n] = r[n];
+  for (const n of ['hemiI', 'dirI', 'rimI', 'starLo', 'starHi', 'sunSpriteI', 'sunSpriteS', 'exposure', 'poolLight', 'fogMul', 'hazeDensity', 'hazeScale']) p[n] = r[n];
   p.emis = TOD_EMIS[k];
   TOD_PAL_CACHE[k] = p;
   return p;
@@ -97,7 +100,7 @@ export function setTimeOfDay(key) {
   return key;
 }
 
-// ------------------------------------------------------------------ 재질(표준 PBR + 림/노이즈/거칠기/AO 셰이더 패치)
+// ------------------------------------------------------------------ 재질(표준 PBR + 림/노이즈/거칠기/AO/SSS/코스틱 셰이더 패치)
 export function patchStd(mat, cfg) {
   cfg = cfg || {};
   const e = {
@@ -108,6 +111,9 @@ export function patchStd(mat, cfg) {
     uNoiseScale: { value: cfg.noiseScale != null ? cfg.noiseScale : 0.4 },
     uAOMode: { value: cfg.aoMode || 0 },
     uFlatR: { value: cfg.flatR != null ? cfg.flatR : 0.86 },
+    uSSSK: { value: cfg.sss || 0 },
+    uSSSColor: { value: new THREE.Color(cfg.sssColor != null ? cfg.sssColor : 0xffd9a0) },
+    uCausMatK: { value: cfg.caustic || 0 },
     uHaze: { value: 0 },
     flatR: cfg.flatR != null ? cfg.flatR : 0.86,
     mat: mat
@@ -119,11 +125,35 @@ export function patchStd(mat, cfg) {
     shader.uniforms.uHaze = e.uHaze; shader.uniforms.uSkyBot = SHARED.uSkyBot; shader.uniforms.uSkyMid = SHARED.uSkyMid; shader.uniforms.uSkyTop = SHARED.uSkyTop;
     shader.uniforms.uV8NoiseK = SHARED.uNoiseK; shader.uniforms.uV8RoughK = SHARED.uRoughK;
     shader.uniforms.uV8AO = SHARED.uAO; shader.uniforms.uV8RimK = SHARED.uRimK; shader.uniforms.uV8NoiseTex = SHARED.uNoiseTex;
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 v8W; varying vec3 v8L;');
+    shader.uniforms.uSSSK = e.uSSSK; shader.uniforms.uSSSColor = e.uSSSColor; shader.uniforms.uCausMatK = e.uCausMatK;
+    shader.uniforms.uV8CausK = SHARED.uCausK; shader.uniforms.uV8Time = SHARED.uTimeC; shader.uniforms.uV8SunView = SHARED.uSunView; shader.uniforms.uV8UpView = SHARED.uUpView; shader.uniforms.uV8SunColT = SHARED.uSunColT;
+    shader.uniforms.uV8WaterY = SHARED.uWaterY; shader.uniforms.uV8PoolC = SHARED.uPoolC; shader.uniforms.uV8PoolR = SHARED.uPoolR;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 v8W; varying vec3 v8L; varying vec3 v8N;');
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nv8L = position;');
+    shader.vertexShader = shader.vertexShader.replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\n      v8N = normalize(transformedNormal);');
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n      { vec4 v8wp = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n        v8wp = instanceMatrix * v8wp;\n#endif\n        v8W = (modelMatrix * v8wp).xyz; }');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
-      '#include <common>\nvarying vec3 v8W; varying vec3 v8L;\nuniform vec3 uRimColor; uniform float uRimStrength; uniform float uRimPower;\nuniform float uNoiseAmp; uniform float uNoiseScale; uniform float uAOMode; uniform float uFlatR;\nuniform float uV8NoiseK; uniform float uV8RoughK; uniform float uV8AO; uniform float uV8RimK; uniform sampler2D uV8NoiseTex;\nuniform float uHaze; uniform vec3 uSkyBot; uniform vec3 uSkyMid; uniform vec3 uSkyTop;');
+      `#include <common>
+varying vec3 v8W; varying vec3 v8L; varying vec3 v8N;
+uniform vec3 uRimColor; uniform float uRimStrength; uniform float uRimPower;
+uniform float uNoiseAmp; uniform float uNoiseScale; uniform float uAOMode; uniform float uFlatR;
+uniform float uV8NoiseK; uniform float uV8RoughK; uniform float uV8AO; uniform float uV8RimK; uniform sampler2D uV8NoiseTex;
+uniform float uHaze; uniform vec3 uSkyBot; uniform vec3 uSkyMid; uniform vec3 uSkyTop;
+uniform float uSSSK; uniform vec3 uSSSColor; uniform float uCausMatK;
+uniform float uV8CausK; uniform float uV8Time; uniform vec3 uV8SunView; uniform vec3 uV8UpView; uniform vec3 uV8SunColT;
+uniform float uV8WaterY; uniform vec2 uV8PoolC; uniform float uV8PoolR;
+vec2 cHash2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+float causCell(vec2 uv, float t){
+  vec2 i = floor(uv), f = fract(uv); float f1 = 8.0, f2 = 8.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y)); vec2 o = cHash2(i + g);
+    o = 0.5 + 0.42 * sin(t + 6.2831853 * o);
+    vec2 r = g + o - f; float d = dot(r, r);
+    if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+  }
+  float e = sqrt(f2) - sqrt(f1);
+  return pow(1.0 - clamp(e * 5.0, 0.0, 1.0), 5.0);
+}`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = mix(uFlatR, roughnessFactor, uV8RoughK);
       {
@@ -137,10 +167,35 @@ export function patchStd(mat, cfg) {
       }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       {
-        vec3 v8nn = normalize(normal);
+        vec3 v8nn = normalize(v8N);
         vec3 v8vv = normalize(vViewPosition);
-        float v8fres = pow(1.0 - clamp(dot(v8nn, v8vv), 0.0, 1.0), uRimPower);
-        reflectedLight.directDiffuse += uRimColor * (v8fres * uRimStrength * uV8RimK);
+        float v8ndv = clamp(dot(v8nn, v8vv), 0.0, 1.0);
+        // v5.0 프레넬 림 라이트: 노멀 맵 이전 기하 법선 + 해 방향 마스크 + smoothstep 실루엣 가장자리 제한
+        float v8fres = pow(1.0 - v8ndv, uRimPower);
+        float v8sun = smoothstep(-0.3, 0.4, dot(v8nn, uV8SunView));
+        float v8ny = dot(v8nn, uV8UpView);
+        float v8mask = clamp(1.0 - 0.7 * v8ny, 0.1, 1.5);
+        float v8edge = smoothstep(0.50, 0.92, 1.0 - v8ndv);
+        vec3 v8rc = mix(uRimColor, uV8SunColT, 0.55);
+        reflectedLight.directDiffuse += v8rc * (v8fres * v8edge * v8sun * v8mask * uRimStrength * uV8RimK * 3.2);
+        // v5.0 서브서피스 스캐터링: 역광 시 은은하게 투과/반짝이는 경량 항 (고무·수영복·피부·수모)
+        if (uSSSK > 0.001) {
+          vec3 v8H = normalize(uV8SunView + v8nn * 0.35);
+          float v8t = pow(clamp(dot(v8vv, -v8H), 0.0, 1.0), 3.0) * 1.8 + 0.25 * clamp(dot(-v8nn, uV8SunView), 0.0, 1.0);
+          vec3 v8alb = diffuseColor.rgb;
+          vec3 v8tr = v8alb * v8alb * mix(vec3(1.0), uSSSColor, 0.6);
+          totalEmissiveRadiance += v8tr * uV8SunColT * (v8t * uSSSK * uV8RimK * 1.5);
+        }
+        // v5.0 워터 코스틱: 수면 아래 잠긴 타일 바닥·벽면에 Voronoi(F2−F1) 2겹 빛 그물 — 깊이 감쇠
+        if (uCausMatK > 0.001 && uV8CausK > 0.001 && v8W.y < uV8WaterY) {
+          float v8dep = uV8WaterY - v8W.y;
+          float v8in = (1.0 - smoothstep(uV8PoolR - 1.2, uV8PoolR + 0.2, length(v8W.xz - uV8PoolC))) * smoothstep(0.0, 0.4, v8dep);
+          float v8c1 = causCell(v8W.xz * 0.78, uV8Time * 1.1);
+          float v8c2 = causCell(v8W.xz * 0.46 + vec2(5.2, 1.3), uV8Time * 0.75 + 3.1);
+          float v8ca = v8c1 * 0.62 + v8c2 * 0.55;
+          float v8att = exp(-v8dep * 0.045);
+          totalEmissiveRadiance += uV8SunColT * (v8ca * v8att * v8in * uCausMatK * uV8CausK * 2.6);
+        }
       }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <tonemapping_fragment>', 'if (uHaze > 0.001) { vec3 v8hd = normalize(v8W - cameraPosition); float v8hy = max(v8hd.y, 0.0); vec3 v8hc = mix(uSkyBot, uSkyMid, smoothstep(0.0, 0.28, v8hy)); v8hc = mix(v8hc, uSkyTop, smoothstep(0.2, 0.82, v8hy)); gl_FragColor.rgb = mix(gl_FragColor.rgb, v8hc, clamp(uHaze, 0.0, 1.0)); }\n#include <tonemapping_fragment>');
   };
@@ -168,19 +223,19 @@ export function buildMaterials() {
   patchStd(M.steel, { rim: 0.36, rimPower: 2.3, noiseAmp: 0.24, noiseScale: 0.5, aoMode: 0, flatR: 0.72 }); regNormal(M.steel, 0.35); regEnv(M.steel, 1.0);
   // 다이빙 보드(유리섬유)
   M.board = new THREE.MeshStandardMaterial({ color: 0x2f7df6, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.9 });
-  patchStd(M.board, { rim: 0.4, rimPower: 2.2, noiseAmp: 0.28, noiseScale: 0.8, aoMode: 0, flatR: 0.78 }); regNormal(M.board, 0.25); regEnv(M.board, 0.9);
+  patchStd(M.board, { rim: 0.4, rimPower: 2.2, noiseAmp: 0.28, noiseScale: 0.8, aoMode: 0, flatR: 0.78, sss: 0.22, sssColor: 0x6fb8ff }); regNormal(M.board, 0.25); regEnv(M.board, 0.9);
   // 광장 데크 (v3: 밝은 석재 수변 데크)
   M.deck = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.deckAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.86, metalness: 0.04, envMapIntensity: 0.10 });
   patchStd(M.deck, { rim: 0.0, noiseAmp: 0.5, noiseScale: 0.06, aoMode: 0, flatR: 0.9 }); regNormal(M.deck, 0.4); regEnv(M.deck, 0.10);
   // v3 도심 지면 (도로망·차선·공원·강)
   M.groundCity = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.cityGround, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.94, metalness: 0.02, envMapIntensity: 0.07 });
   patchStd(M.groundCity, { rim: 0.0, noiseAmp: 0.22, noiseScale: 0.015, aoMode: 0, flatR: 0.94 }); regNormal(M.groundCity, 0.25); regEnv(M.groundCity, 0.07);
-  // 수영장 벽 타일
+  // 수영장 벽 타일 — v5.0: 잠긴 벽면 워터 코스틱 + 수중 그림자 수신
   M.tile = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.tileAlbedo, normalMap: T.glassNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.32, metalness: 0.05, envMapIntensity: 0.55, side: THREE.DoubleSide });
-  patchStd(M.tile, { rim: 0.18, rimPower: 2.6, noiseAmp: 0.4, noiseScale: 0.3, aoMode: 0, flatR: 0.8 }); regNormal(M.tile, 0.4); regEnv(M.tile, 0.55);
-  // v3 수영장 바닥 (타일 + 레인 라인)
+  patchStd(M.tile, { rim: 0.18, rimPower: 2.6, noiseAmp: 0.4, noiseScale: 0.3, aoMode: 0, flatR: 0.8, caustic: 0.7 }); regNormal(M.tile, 0.4); regEnv(M.tile, 0.55);
+  // v3 수영장 바닥 (타일 + 레인 라인) — v5.0: Voronoi 2겹 워터 코스틱
   M.poolFloor = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.poolFloor, normalMap: T.glassNormal, normalScale: new THREE.Vector2(0.3, 0.3), roughness: 0.36, metalness: 0.04, envMapIntensity: 0.5, side: THREE.DoubleSide });
-  patchStd(M.poolFloor, { rim: 0.0, noiseAmp: 0.3, noiseScale: 0.25, aoMode: 0, flatR: 0.6 }); regNormal(M.poolFloor, 0.3); regEnv(M.poolFloor, 0.5);
+  patchStd(M.poolFloor, { rim: 0.0, noiseAmp: 0.3, noiseScale: 0.25, aoMode: 0, flatR: 0.6, caustic: 0.9 }); regNormal(M.poolFloor, 0.3); regEnv(M.poolFloor, 0.5);
   // 수영장 코핑(테두리 석재) + 레인 로프
   M.coping = new THREE.MeshStandardMaterial({ color: 0xbdb7a8, roughness: 0.62, metalness: 0.02, envMapIntensity: 0.3 });
   patchStd(M.coping, { rim: 0.1, noiseAmp: 0.18, noiseScale: 0.4, flatR: 0.75 }); regEnv(M.coping, 0.3);
@@ -208,7 +263,7 @@ export function buildMaterials() {
   S.cityBeaconMat = M.beacon;
   // 다이버: 매끄러운 피부(MeshPhysicalMaterial sheen) · 투톤 수영복 · 수모 · 투명 틴트 고글
   M.skin = new THREE.MeshPhysicalMaterial({ color: 0xf2b28f, roughness: 0.50, metalness: 0.0, sheen: 0.62, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffd8c2), clearcoat: 0.06, clearcoatRoughness: 0.6, normalMap: T.skinNormal, normalScale: new THREE.Vector2(0.06, 0.06), envMapIntensity: 0.42 });
-  patchStd(M.skin, { rim: 0.46, rimPower: 2.2, rimColor: 0xd8f0ff, noiseAmp: 0.07, noiseScale: 0.9, aoMode: 0, flatR: 0.52 }); regNormal(M.skin, 0.06); regEnv(M.skin, 0.42);
+  patchStd(M.skin, { rim: 0.46, rimPower: 2.2, rimColor: 0xd8f0ff, noiseAmp: 0.07, noiseScale: 0.9, aoMode: 0, flatR: 0.52, sss: 0.85, sssColor: 0xffb894 }); regNormal(M.skin, 0.06); regEnv(M.skin, 0.42);
   const suitCv = makeCanvas(256, 256, (g, w, h) => {
     const grd = g.createLinearGradient(0, 0, w, 0);
     grd.addColorStop(0, '#0c2e78'); grd.addColorStop(0.5, '#1552c8'); grd.addColorStop(1, '#0c2e78');
@@ -224,9 +279,9 @@ export function buildMaterials() {
   });
   M.suitTex = texFromCanvas(suitCv, { srgb: true });
   M.suit = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: M.suitTex, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.46, metalness: 0.08, sheen: 0.5, sheenRoughness: 0.4, sheenColor: new THREE.Color(0x9ad4ff), clearcoat: 0.22, clearcoatRoughness: 0.35, envMapIntensity: 0.65 });
-  patchStd(M.suit, { rim: 0.5, rimPower: 2.0, rimColor: 0xbfe6ff, noiseAmp: 0.24, noiseScale: 2.4, aoMode: 0, flatR: 0.62 }); regNormal(M.suit, 0.45); regEnv(M.suit, 0.65);
+  patchStd(M.suit, { rim: 0.5, rimPower: 2.0, rimColor: 0xbfe6ff, noiseAmp: 0.24, noiseScale: 2.4, aoMode: 0, flatR: 0.62, sss: 0.45, sssColor: 0x8fd0ff }); regNormal(M.suit, 0.45); regEnv(M.suit, 0.65);
   M.cap = new THREE.MeshStandardMaterial({ color: 0x1f9cf0, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.22, 0.22), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.8 });
-  patchStd(M.cap, { rim: 0.62, rimPower: 2.0, rimColor: 0xd6f2ff, noiseAmp: 0.16, noiseScale: 3.0, aoMode: 0, flatR: 0.44 }); regNormal(M.cap, 0.22); regEnv(M.cap, 0.8);
+  patchStd(M.cap, { rim: 0.62, rimPower: 2.0, rimColor: 0xd6f2ff, noiseAmp: 0.16, noiseScale: 3.0, aoMode: 0, flatR: 0.44, sss: 0.55, sssColor: 0x9fe0ff }); regNormal(M.cap, 0.22); regEnv(M.cap, 0.8);
   // 고글: 반투명 클리어/틴트 렌즈 — 눈과 표정이 들여다보인다
   M.lens = new THREE.MeshPhysicalMaterial({ color: 0xdff8ff, transparent: true, opacity: 0.13, roughness: 0.10, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.08, envMapIntensity: 0.75, depthWrite: false, side: THREE.DoubleSide });
   patchStd(M.lens, { rim: 0.5, rimPower: 2.2, rimColor: 0xffffff, noiseAmp: 0.0, noiseScale: 1.0, aoMode: 0, flatR: 0.1 }); regEnv(M.lens, 0.75);
@@ -342,9 +397,9 @@ export function buildLights() {
   const sc = dirLight.shadow.camera;
   sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 160;
   sc.updateProjectionMatrix();
-  dirLight.shadow.bias = -0.0005;
+  dirLight.shadow.bias = -0.0004;
   dirLight.shadow.normalBias = 0.03;
-  if ('radius' in dirLight.shadow) dirLight.shadow.radius = 2.2;
+  if ('radius' in dirLight.shadow) dirLight.shadow.radius = 4;
   RT.sunTarget = new THREE.Object3D();
   RT.sunTarget.position.set(0, 0, 0);
   scene.add(RT.sunTarget);
@@ -599,6 +654,7 @@ export function buildCity() {
   }
   const ground = new THREE.Mesh(groundGeo, S.mat.groundCity);
   ground.position.set(POOL.cx, 0.2, 0);
+  ground.receiveShadow = true;
   cg.add(ground);
   S.groundMesh = ground;
 
@@ -617,12 +673,14 @@ export function buildCity() {
   S.tex.tileAlbedo.repeat.set(24, 1.8);
   const wall = new THREE.Mesh(wallGeo, S.mat.tile);
   wall.position.set(POOL.cx, -6.7, 0);
+  wall.receiveShadow = true;
   cg.add(wall);
 
   const floorGeo = new THREE.CircleGeometry(POOL.r - 0.15, 72);
   floorGeo.rotateX(-Math.PI / 2);
   const poolFloor = new THREE.Mesh(floorGeo, S.mat.poolFloor);
   poolFloor.position.set(POOL.cx, POOL.floorY, 0);
+  poolFloor.receiveShadow = true;
   cg.add(poolFloor);
   S.poolFloorMesh = poolFloor;
 
@@ -774,13 +832,13 @@ export function buildCity() {
     // 검증용 배치 기록 (SAT 재검사·데크 거리·옥상 재료 확인에 사용)
     layout.push({ x, z, w, d, h, rot, key, nT, topW, topD, podH, roofW, roofD, roofTopY: baseY + h + 0.70, podRoofY: baseY + podH + 0.63, hw: R.hw, hd: R.hd, c: R.c, s: R.s });
   }
-  const mkCity = (list, mat) => { if (!list.length) return; const m = new THREE.Mesh(mergeGeos(list), mat); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; cg.add(m); };
+  const mkCity = (list, mat) => { if (!list.length) return; const m = new THREE.Mesh(mergeGeos(list), mat); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = false; cg.add(m); };
   mkCity(acc.glass, S.mat.cityGlass); mkCity(acc.conc, S.mat.cityConc); mkCity(acc.res, S.mat.cityRes);
   mkCity(acc.trim, S.mat.cityTrim); mkCity(acc.beacon, S.mat.beacon); mkCity(acc.roof, S.mat.cityRoof);
   S.cityCount = placed;
 }
 
-// v3.0 수영장 수면 셰이더: 반사·굴절·노멀 물결 + 수영장 내부 청록 틴트 + 카우스틱 + 스플래시 파문
+// v5.0 수영장 수면 셰이더: Schlick 프레넬 플레이너 리플렉션 + 맑은 투과 + Voronoi 2겹 코스틱 + 스플래시 파문
 export function buildWater() {
   const scene = RT.scene;
   const uni = {
@@ -789,7 +847,7 @@ export function buildWater() {
     uSkyTop: { value: new THREE.Color(0x1756bd) }, uSkyMid: { value: new THREE.Color(0x3b84dd) }, uSkyBot: { value: new THREE.Color(0xa9d1f1) },
     uDeep: { value: new THREE.Color(0x06386a) }, uShallow: { value: new THREE.Color(0x2aa4ea) }, uPoolCol: { value: new THREE.Color(0x1f9ad0) },
     uFogCol: { value: new THREE.Color(0xbfe0ff) }, uFogNear: { value: 100 }, uFogFar: { value: 1600 },
-    tRefl: { value: null }, uReflMatrix: { value: new THREE.Matrix4() }, uReflK: { value: 0 },
+    tRefl: { value: null }, uReflMatrix: { value: new THREE.Matrix4() }, uReflK: { value: 0 }, uReflMin: { value: 0.30 }, uReflDebug: { value: 0 },
     uCaustics: { value: 0.55 }, uSplashPos: { value: new THREE.Vector3() }, uSplashT: { value: -100 },
     uPool: { value: new THREE.Vector3(POOL.cx, POOL.cz, POOL.r) }
   };
@@ -799,16 +857,20 @@ export function buildWater() {
         float a = wHash(i), b = wHash(i+vec2(1.0,0.0)), c = wHash(i+vec2(0.0,1.0)), d = wHash(i+vec2(1.0,1.0));
         return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
       float wFbm(vec2 p){ float s = 0.0, a = 0.5; for(int i=0;i<4;i++){ s += a*wNoise(p); p = p*2.03 + vec2(11.3, 7.7); a *= 0.5; } return s; }
-      float wCaustic(vec2 uv, float time){
-        vec2 p = mod(uv * 6.2831853, 6.2831853) - 250.0;
-        vec2 i = p; float c = 1.0; float inten = 0.005;
-        for (int n = 0; n < 3; n++) {
-          float t = time * (1.0 - (3.5 / float(n + 1)));
-          i = p + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
-          c += 1.0 / length(vec2(p.x / (sin(i.x + t) / inten), p.y / (cos(i.y + t) / inten)));
+      vec2 cHash2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+      float causCell(vec2 uv, float t){
+        vec2 i = floor(uv), f = fract(uv); float f1 = 8.0, f2 = 8.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          vec2 g = vec2(float(x), float(y)); vec2 o = cHash2(i + g);
+          o = 0.5 + 0.42 * sin(t + 6.2831853 * o);
+          vec2 r = g + o - f; float d = dot(r, r);
+          if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
         }
-        c /= 3.0; c = 1.17 - pow(c, 1.4);
-        return pow(abs(c), 8.0);
+        float e = sqrt(f2) - sqrt(f1);
+        return pow(1.0 - clamp(e * 5.0, 0.0, 1.0), 5.0);
+      }
+      float causWeb(vec2 p, float t){
+        return causCell(p * 0.78, t * 1.1) * 0.62 + causCell(p * 0.46 + vec2(5.2, 1.3), t * 0.75 + 3.1) * 0.55;
       }
       vec2 wGrad(vec2 p, float t){
         vec2 g = vec2(0.0);
@@ -822,7 +884,7 @@ export function buildWater() {
     `;
   const fs = `
       varying vec3 vW;
-      uniform float uTime, uReflK, uCaustics, uSplashT, uCamUnder, uFogNear, uFogFar, uPoolLight;
+      uniform float uTime, uReflK, uReflMin, uReflDebug, uCaustics, uSplashT, uCamUnder, uFogNear, uFogFar, uPoolLight;
       uniform vec3 uCamPos, uSunDir, uSunCol, uDeep, uShallow, uSkyTop, uSkyMid, uSkyBot, uFogCol, uSplashPos, uPoolCol, uPool;
       uniform sampler2D tRefl; uniform mat4 uReflMatrix;
       ${CAUSTIC}
@@ -859,14 +921,14 @@ export function buildWater() {
         float fogF = clamp((dist - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 1.0);
         vec3 col; float alpha = 0.9;
         if (uCamUnder > 0.5) {
-          // 수중에서 올려다본 수면: 스넬 창 + 전반사
+          // 수중에서 올려다본 수면: 스넬 창 + 전반사 + Voronoi 코스틱
           vec3 Nu = normalize(vec3(-g.x * 0.5, 1.0, -g.y * 0.5));
           float cosI = clamp(dot(-V, Nu), 0.0, 1.0);
           float win = smoothstep(0.55, 0.74, cosI);
-          float ca = wCaustic(p * 0.22, t * 0.8) + wCaustic(p * 0.13 + 2.0, t * 0.6) * 0.6;
+          float cw = causWeb(p, t);
           vec3 skyUp = mix(uSkyBot, uSkyMid, 0.55) * 1.15;
-          vec3 winCol = skyUp + uSunCol * ca * 0.9 * uCaustics;
-          vec3 tir = mix(uDeep * 0.55, uShallow * 0.8, 0.35 + 0.25 * ca * uCaustics);
+          vec3 winCol = skyUp + uSunCol * cw * 0.9 * uCaustics;
+          vec3 tir = mix(uDeep * 0.55, uShallow * 0.8, 0.35 + 0.25 * cw * uCaustics);
           col = mix(tir, winCol, win);
           col += vec3(0.9, 0.97, 1.0) * foam * 0.9;
           col = mix(col, uFogCol, fogF * 0.55);
@@ -874,37 +936,42 @@ export function buildWater() {
         } else {
           vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
           float ndv = clamp(dot(N, V), 0.0, 1.0);
-          float fres = 0.02 + 0.98 * pow(1.0 - ndv, 4.0);
+          // v5.0 Schlick 프레넬 (F0 = uReflMin) — 수직 시 바닥 투과, 저각 시 거울 반사
+          float fres = clamp(uReflMin + (1.0 - uReflMin) * pow(1.0 - ndv, 5.0), 0.0, 1.0);
           vec3 R = reflect(-V, N); R.y = abs(R.y);
           vec3 sky = skyFromDir(normalize(R));
+          float cw = causWeb(p, t);
           vec3 body = mix(uDeep, uShallow, 0.35 + 0.45 * ndv);
-          float ca = wCaustic(p * 0.16, t * 0.55) + wCaustic(p * 0.1 + 3.0, t * 0.42) * 0.6;
-          // 수영장 안쪽: 밝은 청록 물빛 + 타일 반사 + 레인 그림자 힌트
+          // 수영장 안쪽: 밝은 청록 물빛 + 일렁이는 빛무늬 + 야경 수중 조명
           if (poolIn > 0.001) {
             vec3 poolBody = mix(uPoolCol * 0.62, uPoolCol * 1.12, 0.25 + 0.65 * ndv);
             float lane = 1.0 - smoothstep(0.0, 0.55, abs(sin((p.y) * 0.5236)));
             poolBody = mix(poolBody, poolBody * 0.55, lane * 0.5);
-            poolBody += uSunCol * ca * 0.55 * uCaustics;
-            // v4.4 야경: 수중 수영장 조명 — 청록 발광 물빛 + 일렁이는 조명 반사
-            poolBody += vec3(0.16, 0.72, 1.0) * uPoolLight * (0.38 + 0.42 * ca) * (0.65 + 0.35 * ndv);
+            poolBody += uSunCol * cw * 0.28 * uCaustics * poolIn;
+            poolBody += vec3(0.16, 0.72, 1.0) * uPoolLight * (0.38 + 0.42 * cw) * (0.65 + 0.35 * ndv);
             body = mix(body, poolBody, poolIn);
           }
-          col = mix(body, sky, clamp(fres, 0.0, 0.85));
-          col += uSunCol * ca * 0.4 * uCaustics;
-          float sd = max(dot(R, normalize(uSunDir)), 0.0);
-          col += uSunCol * (pow(sd, 320.0) * 3.2 + pow(sd, 26.0) * 0.3);
-          col += vec3(0.86, 0.95, 1.0) * foam * 1.25;
-          col += vec3(0.92, 0.98, 1.0) * edge * 0.18;
+          vec3 refl = sky;
           if (uReflK > 0.001) {
             vec4 pr = uReflMatrix * vec4(vW, 1.0);
             vec2 ruv = pr.xy / max(pr.w, 0.0001);
-            ruv += N.xz * 0.045 + vec2(sin(t * 1.3 + p.y * 0.5), cos(t * 1.1 + p.x * 0.4)) * 0.004;
+            // 물결 노멀 UV 흔들림 — 도시·에펠탑·다이버·러버덕 거울상이 물결 따라 일렁인다
+            ruv += N.xz * 0.055 + vec2(sin(t * 1.3 + p.y * 0.55), cos(t * 1.1 + p.x * 0.45)) * 0.004;
             vec4 rc = texture2D(tRefl, clamp(ruv, vec2(0.002), vec2(0.998)));
-            float k = uReflK * clamp(0.16 + 0.84 * fres, 0.0, 1.0);
-            col = mix(col, rc.rgb, k);
+            refl = mix(sky, rc.rgb, uReflK);
+            if (uReflDebug > 0.5) { gl_FragColor = vec4(rc.rgb, 1.0); return; }
           }
-          col = mix(col, uFogCol, fogF * 0.62);
-          alpha = 0.9;
+          float sd = max(dot(R, normalize(uSunDir)), 0.0);
+          refl += uSunCol * (pow(sd, 320.0) * 3.6 + pow(sd, 26.0) * 0.30);
+          // 매질 흡수/틴트: 수직 시 바닥(타일·코스틱)이 맑게 비치고, 저각 시 반사가 지배 (물리적 프리멀티플라이드 블렌딩)
+          float absorb = mix(0.07, 0.36, 1.0 - ndv);
+          vec3 prem = refl * fres + body * ((1.0 - fres) * absorb);
+          float A = clamp(fres + (1.0 - fres) * absorb, 0.06, 0.94);
+          col = prem / max(A, 1e-3);
+          col += vec3(0.86, 0.95, 1.0) * foam * 1.25;
+          col += vec3(0.92, 0.98, 1.0) * edge * 0.18;
+          col = mix(col, uFogCol, fogF * 0.5);
+          alpha = A;
         }
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
@@ -927,6 +994,10 @@ export function buildWater() {
   scene.add(waterMesh);
   RT.waterMesh = waterMesh;
   S.waterUni = uni;
+  // v5.0 코스틱 공유 유니폼
+  if (SHARED.uPoolC && !SHARED.uPoolC.value) SHARED.uPoolC.value = new THREE.Vector2(POOL.cx, POOL.cz);
+  if (SHARED.uWaterY) SHARED.uWaterY.value = 0;
+  if (SHARED.uPoolR) SHARED.uPoolR.value = POOL.r;
 }
 
 // ------------------------------------------------------------------ 환경맵 (HDRI PMREM)
@@ -1843,7 +1914,7 @@ export function buildLandmarks() {
 
 // v4.3 2단계: 거리 기반 대기 안개 상수 — haze = HAZE_MAX · (1 − e^−(d/HAZE_K)^HAZE_P)
 //   d=170m(여신상) ≈ 0.014 · 480m(에펠) ≈ 0.08 · 900m(롯데) ≈ 0.18 · 1,350m(부르즈) ≈ 0.26
-const HAZE_MAX = 0.34, HAZE_K = 1050, HAZE_P = 1.7;
+const HAZE_MAX = 0.16, HAZE_K = 1100, HAZE_P = 1.7;
 export function hazeForDistance(d) { return clamp(HAZE_MAX * (1 - Math.exp(-Math.pow(Math.max(0, d) / HAZE_K, HAZE_P))), 0, 1); }
 
 export function updateLandmarks() {
@@ -1962,6 +2033,7 @@ export function buildWorld(H, force) {
     const ext = 16;
     sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 160;
     sc.updateProjectionMatrix();
+    RT.shadowDyn = null;   // v5.0: 다음 대기 업데이트에서 근지면/고도 프러스텀을 다시 결정
   }
   CAM.init = false;   // 카메라 스냅
   CAM.freeze = null;
@@ -2052,6 +2124,12 @@ export function updateAtmosphere3(rawDt) {
   if (HOOKS.updateSpace) { try { HOOKS.updateSpace(rawDt); } catch (e) { if (!SP_TMP._err) { SP_TMP._err = 1; console.warn('[sky] space', e && e.message); } } }
   const camera = RT.camera, skyUni = RT.skyUni, skyMesh = RT.skyMesh;
   const scene = RT.scene;
+  camera.updateMatrixWorld();
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  // v5.0: SSS/림라이트용 뷰 공간 태양 방향·위쪽 방향 + 코스틱 시간 공유 유니폼
+  if (SHARED.uTimeC) SHARED.uTimeC.value = S.animT || 0;
+  if (SHARED.uSunView && SHARED.uSunView.value) SHARED.uSunView.value.copy(RT.SUN_DIR).transformDirection(camera.matrixWorldInverse);
+  if (SHARED.uUpView && SHARED.uUpView.value) SHARED.uUpView.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
   const t = S.time;
   const camY = camera.position.y;
   const under = camY < -0.02;
@@ -2108,6 +2186,7 @@ export function updateAtmosphere3(rawDt) {
   }
   // v4.4 시간대 공통: 태양/달 원반 방향·색, 권운 색, 구름 스프라이트 색, 조명 색·세기, 노출, 발광(emissive)
   RT.SUN_DIR.copy(pal.sunDir);
+  if (SHARED.uSunColT && SHARED.uSunColT.value) SHARED.uSunColT.value.copy(pal.sunCol);
   skyUni.uSunDir.value.copy(pal.skySun); skyUni.uSunCol.value.copy(pal.sunCol);
   if (skyUni.uCloudCol) skyUni.uCloudCol.value.copy(pal.cloudCol);
   if (S.cloudMats) { for (let i = 0; i < S.cloudMats.length; i++) S.cloudMats[i].color.copy(pal.cloudCol); }
@@ -2186,7 +2265,7 @@ export function updateAtmosphere3(rawDt) {
       aFog.r * wA + SPACE_PAL.strato.fog[0] * wS + SPACE_PAL.reentry.fog[0] * wR + SPACE_PAL.space.fog[0] * wSp,
       aFog.g * wA + SPACE_PAL.strato.fog[1] * wS + SPACE_PAL.reentry.fog[1] * wR + SPACE_PAL.space.fog[1] * wSp,
       aFog.b * wA + SPACE_PAL.strato.fog[2] * wS + SPACE_PAL.reentry.fog[2] * wR + SPACE_PAL.space.fog[2] * wSp);
-    const dAtmo = volOn ? lerp(0.00058, 0.00030, k) : 0.000015;
+    const dAtmo = volOn ? lerp(0.00016, 0.00010, k) : 0.000015;
     F.density = dAtmo * wA + (volOn ? 0.000045 : 0.000012) * wS + 0.000018 * wR + 0.000004 * wSp;
     scene.background.copy(F.color);
     W.uFogCol.value.copy(F.color);
@@ -2194,11 +2273,33 @@ export function updateAtmosphere3(rawDt) {
     W.uFogFar.value = volOn ? (1.5 / Math.max(F.density, 1e-5)) : 6000;
   } else {
     F.color.copy(pal.fogLo).lerp(pal.fogHi, k);
-    F.density = (volOn ? lerp(0.00058, 0.00030, k) : 0.000015) * pal.fogMul;
+    F.density = (volOn ? lerp(0.00016, 0.00010, k) : 0.000015) * pal.fogMul;
     scene.background.set(0x0a1a3a);
     W.uFogCol.value.copy(F.color);
     W.uFogNear.value = 120 + altM * 0.4;
     W.uFogFar.value = volOn ? (1.5 / F.density) : 6000;
+  }
+  // v5.0 깊이 기반 볼류메트릭 연무 — 높이 지수 감쇠 + 태양 산란 (평소 아주 옅게 · 물속/우주에서는 자동 조절)
+  if (POST && POST.haze) {
+    const hz = POST.haze;
+    if (under) hz.on = false;
+    else {
+      let dens = 0, hsc = pal.hazeScale;
+      if (spaceOn) {
+        const wA = sp.wAtmo;
+        dens = (volOn ? 0.00014 : 0) * wA * pal.fogMul;
+        hsc = lerp(pal.hazeScale, 650, clamp(k, 0, 1));
+        hz.on = volOn && dens > 1e-7;
+      } else {
+        dens = volOn ? pal.hazeDensity * pal.fogMul : 0;
+        hsc = pal.hazeScale + altM * 0.45;
+        hz.on = volOn && dens > 0;
+      }
+      hz.density = dens; hz.scale = hsc;
+      if (hz.col) hz.col.copy(F.color);
+      if (hz.sunCol) hz.sunCol.copy(pal.sunCol);
+      if (hz.sunDir) hz.sunDir.copy(pal.sunDir);
+    }
   }
 
   const urayOn = under && volOn && camY > -75;
@@ -2213,7 +2314,7 @@ export function updateAtmosphere3(rawDt) {
   S.shaftGroup.visible = shaftOn;
   if (shaftOn) {
     for (const r of S.shafts) {
-      r.sp.material.opacity = 0.052 + 0.024 * Math.sin(t * 0.6 + r.ph);
+      r.sp.material.opacity = (0.016 + 0.008 * Math.sin(t * 0.6 + r.ph)) * (under ? 0.0 : 1.0);
       r.sp.position.x = r.bx + Math.sin(t * 0.2 + r.ph) * 0.6;
     }
   }
@@ -2231,10 +2332,23 @@ export function updateAtmosphere3(rawDt) {
     S.motes.material.opacity = under ? 0.38 : 0.42;
   }
 
-  // 조명 방향: 그림자 카메라가 다이버를 따라감
+  // 조명 방향: 그림자 카메라가 다이버를 따라감 (근지면에서는 수영장·데크·빌딩 그림자를 위해 넓은 프러스텀)
   const dvx = S.lastDiverX != null ? S.lastDiverX : 0, dvy = S.lastDiverY != null ? S.lastDiverY : 0;
-  RT.sunTarget.position.set(dvx + 1.2, dvy, 0);
-  RT.dirLight.position.copy(RT.sunTarget.position).addScaledVector(RT.SUN_DIR, 60);
+  const nearGround = !spaceOn && !under && dvy < 70 && !(sp && sp.hideWorld);
+  const shExt = nearGround ? 150 : 16;
+  if (RT.dirLight && RT.dirLight.shadow) {
+    const sc = RT.dirLight.shadow.camera;
+    if (!RT.shadowDyn || RT.shadowDyn.ext !== shExt) {
+      RT.shadowDyn = { ext: shExt };
+      sc.left = -shExt; sc.right = shExt; sc.top = shExt; sc.bottom = -shExt;
+      sc.near = 1; sc.far = shExt > 16 ? 760 : 160;
+      sc.updateProjectionMatrix();
+    }
+  }
+  const lightDist = nearGround ? 340 : 60;
+  if (nearGround) RT.sunTarget.position.set(POOL.cx, 6, 0);
+  else RT.sunTarget.position.set(dvx + 1.2, dvy, 0);
+  RT.dirLight.position.copy(RT.sunTarget.position).addScaledVector(RT.SUN_DIR, lightDist);
   RT.dirLightNS.position.copy(RT.dirLight.position);
   RT.rimLight.position.set(camera.position.x - RT.SUN_DIR.x * 10, camera.position.y + 3, camera.position.z - 12);
   RT.rimLight.target.position.set(dvx, dvy, 0);

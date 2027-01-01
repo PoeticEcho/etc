@@ -601,8 +601,25 @@ export function buildTextures() {
   }), { srgb: true, repeat: [2, 5] });
   T.cityEmissive = texFromCanvas(cityEmCv, { srgb: true, repeat: [2, 5] });
 
+
+// v5.0: 구름/위습 텍스처 가장자리 페이드 — 스프라이트 쿼드 직사각형 경계가 하늘에 비치지 않게 (destination-in)
+function edgeFade(cv, fx, fy) {
+  try {
+    const g = cv.getContext('2d'), w = cv.width, h = cv.height;
+    g.save(); g.globalCompositeOperation = 'destination-in';
+    const gx = g.createLinearGradient(0, 0, w, 0);
+    gx.addColorStop(0, 'rgba(0,0,0,0)'); gx.addColorStop(fx, 'rgba(0,0,0,1)'); gx.addColorStop(1 - fx, 'rgba(0,0,0,1)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gx; g.fillRect(0, 0, w, h);
+    const gy = g.createLinearGradient(0, 0, 0, h);
+    gy.addColorStop(0, 'rgba(0,0,0,0)'); gy.addColorStop(fy, 'rgba(0,0,0,1)'); gy.addColorStop(1 - fy, 'rgba(0,0,0,1)'); gy.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gy; g.fillRect(0, 0, w, h);
+    g.restore();
+  } catch (e) {}
+  return cv;
+}
+
   // 8) 구름 · 광원 · 그림자 · 빛줄기 스프라이트
-  T.cloud = new THREE.CanvasTexture(makeCanvas(256, 128, (g, w, h) => {
+  T.cloud = new THREE.CanvasTexture(edgeFade(makeCanvas(256, 128, (g, w, h) => {
     const rss = rng(2020);
     g.clearRect(0, 0, w, h);
     for (let i = 0; i < 34; i++) {
@@ -614,10 +631,10 @@ export function buildTextures() {
       g.save(); g.translate(x, y); g.scale(1, ry / rx); g.translate(-x, -y);
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, rx, 0, TAU); g.fill(); g.restore();
     }
-  }));
+  }), 0.14, 0.18));
   T.cloud.colorSpace = THREE.SRGBColorSpace;
   // v3.0 구름 고밀도 퍼프 (낙하 중 뚫고 지나가는 구름층용 — 밝은 상부·회색 하부 음영)
-  T.cloudPuff = new THREE.CanvasTexture(makeCanvas(512, 256, (g, w, h) => {
+  T.cloudPuff = new THREE.CanvasTexture(edgeFade(makeCanvas(512, 256, (g, w, h) => {
     const rss = rng(2323);
     g.clearRect(0, 0, w, h);
     for (let i = 0; i < 55; i++) {
@@ -634,10 +651,10 @@ export function buildTextures() {
     const sh = g.createLinearGradient(0, h * 0.42, 0, h);
     sh.addColorStop(0, 'rgba(120,140,170,0)'); sh.addColorStop(1, 'rgba(100,120,155,0.28)');
     g.globalCompositeOperation = 'source-atop'; g.fillStyle = sh; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
-  }));
+  }), 0.10, 0.14));
   T.cloudPuff.colorSpace = THREE.SRGBColorSpace;
   // v3.0 슬립스트림/구름 안개용 위습
-  T.wisp = new THREE.CanvasTexture(makeCanvas(256, 64, (g, w, h) => {
+  T.wisp = new THREE.CanvasTexture(edgeFade(makeCanvas(256, 64, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     for (let i = 0; i < 7; i++) {
       const y = h * (0.25 + i * 0.08);
@@ -647,7 +664,7 @@ export function buildTextures() {
       g.strokeStyle = gr; g.lineWidth = 2 + (i % 3);
       g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y - 8, w * 0.6, y + 10, w, y - 2); g.stroke();
     }
-  }));
+  }), 0.08, 0.22));
   T.wisp.colorSpace = THREE.SRGBColorSpace;
   T.halo = new THREE.CanvasTexture(makeCanvas(64, 64, (g, w, h) => {
     const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);

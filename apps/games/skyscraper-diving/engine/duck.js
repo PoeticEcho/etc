@@ -13,8 +13,25 @@
      · 판정/연출 100% 보존: 통과 반경 catchR(0.8m) · +DUCK! +1.0점 · 허리에 끼고 잠수/부상/리플레이
    ============================================================================ */
 import { clamp, lerp, TAU, P, POOL, DUCK, SPACE } from './constants.js';
-import { S, RT, HOOKS, UI } from './state.js';
+import { S, RT, HOOKS, UI, SHARED } from './state.js';
 import { game, pxToWX } from './physics.js';
+
+// v5.0: 러버덕 튜브·머리·부리 — 경량 SSS(역광 투과) + 프레넬 림 라이트 (노멀 맵 이전 기하 법선 · smoothstep 가장자리)
+function patchDuckOptics(mat, cfg) {
+  const uSSS = { value: cfg.sss || 0 }, uCol = { value: new THREE.Color(cfg.sssColor != null ? cfg.sssColor : 0xffd45a) };
+  const uRim = { value: cfg.rim != null ? cfg.rim : 0.4 }, uRimCol = { value: new THREE.Color(cfg.rimColor != null ? cfg.rimColor : 0xfff2c0) };
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSSSK = uSSS; shader.uniforms.uSSSColor = uCol;
+    shader.uniforms.uDuckRim = uRim; shader.uniforms.uDuckRimCol = uRimCol;
+    shader.uniforms.uSunView = SHARED.uSunView; shader.uniforms.uUpView = SHARED.uUpView; shader.uniforms.uSunColT = SHARED.uSunColT; shader.uniforms.uRimK = SHARED.uRimK;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 v8N;');
+    shader.vertexShader = shader.vertexShader.replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\n      v8N = normalize(transformedNormal);');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 v8N;\nuniform float uSSSK; uniform vec3 uSSSColor; uniform float uDuckRim; uniform vec3 uDuckRimCol;\nuniform vec3 uSunView; uniform vec3 uUpView; uniform vec3 uSunColT; uniform float uRimK;`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n      {\n        vec3 v8nn = normalize(v8N); vec3 v8vv = normalize(vViewPosition);\n        float v8ndv = clamp(dot(v8nn, v8vv), 0.0, 1.0);\n        float v8fres = pow(1.0 - v8ndv, 2.2);\n        float v8sun = smoothstep(-0.3, 0.4, dot(v8nn, uSunView));\n        float v8ny = dot(v8nn, uUpView);\n        float v8mask = clamp(1.0 - 0.7 * v8ny, 0.1, 1.5);\n        float v8edge = smoothstep(0.50, 0.92, 1.0 - v8ndv);\n        vec3 v8rc = mix(uDuckRimCol, uSunColT, 0.55);\n        reflectedLight.directDiffuse += v8rc * (v8fres * v8edge * v8sun * v8mask * uDuckRim * uRimK * 3.2);\n        if (uSSSK > 0.001) {\n          vec3 v8H = normalize(uSunView + v8nn * 0.35);\n          float v8t = pow(clamp(dot(v8vv, -v8H), 0.0, 1.0), 3.0) * 1.8 + 0.25 * clamp(dot(-v8nn, uSunView), 0.0, 1.0);\n          vec3 v8alb = diffuseColor.rgb;\n          vec3 v8tr = v8alb * v8alb * mix(vec3(1.0), uSSSColor, 0.6);\n          totalEmissiveRadiance += v8tr * uSunColT * (v8t * uSSSK * uRimK * 1.5);\n        }\n      }`);
+  };
+  mat.customProgramCacheKey = () => 'skyduckop';
+  return mat;
+}
 
 const R = DUCK.ringR, TR = DUCK.tubeR;
 export const DUCK_ST = {
@@ -113,6 +130,13 @@ export function buildDuck() {
   const blushMat = new THREE.MeshStandardMaterial({ color: 0xff7f9a, transparent: true, opacity: 0.46, roughness: 0.85, metalness: 0.0, depthWrite: false, emissive: 0x5a1a26, emissiveIntensity: 0.25 });
   const valveMat = new THREE.MeshPhysicalMaterial({ color: 0xfff4d6, roughness: 0.32, metalness: 0.0, clearcoat: 0.7, clearcoatRoughness: 0.2, emissive: 0x3a2a10, emissiveIntensity: 0.12, envMapIntensity: 0.8 });
   const valveCapMat = new THREE.MeshPhysicalMaterial({ color: 0xffa51f, roughness: 0.3, metalness: 0.0, clearcoat: 0.8, clearcoatRoughness: 0.16, emissive: 0x4a2000, emissiveIntensity: 0.18, envMapIntensity: 0.9 });
+  // v5.0: 튜브·머리·부리·밸브에 SSS(역광 반투과) + 프레넬 림 라이트 적용
+  patchDuckOptics(tubeMat, { sss: 0.90, sssColor: 0xffd45a, rim: 0.46, rimColor: 0xfff0b0 });
+  patchDuckOptics(bodyMat, { sss: 0.85, sssColor: 0xffcf40, rim: 0.44, rimColor: 0xfff0b0 });
+  patchDuckOptics(beakMat, { sss: 0.55, sssColor: 0xff8a20, rim: 0.40, rimColor: 0xffd090 });
+  patchDuckOptics(beakLowMat, { sss: 0.50, sssColor: 0xff7a18, rim: 0.38, rimColor: 0xffc080 });
+  patchDuckOptics(valveCapMat, { sss: 0.35, sssColor: 0xffa020, rim: 0.45, rimColor: 0xffe0a0 });
+  patchDuckOptics(valveMat, { sss: 0.40, sssColor: 0xfff4d6, rim: 0.45, rimColor: 0xfff0c0 });
 
   const mk = (geo, mat, parent) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false; parent.add(m); return m; };
   const sph = (rad, ws, hs) => new THREE.SphereGeometry(rad, ws || 16, hs || 12);

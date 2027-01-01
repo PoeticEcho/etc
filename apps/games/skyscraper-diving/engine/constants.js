@@ -80,7 +80,7 @@ export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
 export const OLYMPIC_STORE_KEY = 'skyscraper-diving-olympic-v1';   // v4.9 올림픽 심판 모드 ON/OFF 저장 키 (기본 OFF)
-export const APP_VERSION = 'v4.9.1';
+export const APP_VERSION = 'v5.0';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).

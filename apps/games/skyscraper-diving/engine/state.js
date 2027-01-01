@@ -12,7 +12,10 @@ export const FX = { normal: [], env: [], ao: [], rough: [] };
 // 공유 셰이더 유니폼
 export const SHARED = {
   uNoiseK: { value: 1 }, uRoughK: { value: 1 }, uAO: { value: 1 }, uRimK: { value: 1 }, uNoiseTex: { value: null },
-  uSkyBot: { value: null }, uSkyMid: { value: null }, uSkyTop: { value: null }
+  uSkyBot: { value: null }, uSkyMid: { value: null }, uSkyTop: { value: null },
+  // v5.0: 워터 코스틱 · SSS/림라이트(뷰 공간 태양 방향) · 시간 공유 유니폼 (실제 값은 boot3D 에서 채움)
+  uCausK: { value: 1 }, uTimeC: { value: 0 }, uSunView: { value: null }, uUpView: { value: null }, uSunColT: { value: null },
+  uWaterY: { value: 0 }, uPoolC: { value: null }, uPoolR: { value: 30 }
 };
 
 // 3D 상태 플래그

@@ -891,13 +891,17 @@ function boot3D() {
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); W3D.lost = true; }, false);
   canvas.addEventListener('webglcontextrestored', () => { W3D.lost = false; W3D.restored = (W3D.restored || 0) + 1; POST.hasPrev = false; }, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.92;
+  // v5.0: 톤 매핑·sRGB 변환은 마지막 출력 패스에서 딱 1회만 (씬은 리니어 HalfFloat RT 로 렌더)
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = true;
 
   RT.SUN_DIR = new THREE.Vector3(-0.36, 0.82, 0.45).normalize();
   RT.V3.a = new THREE.Vector3(); RT.V3.b = new THREE.Vector3();
+  // v5.0: SSS/림라이트(뷰 공간 태양 방향) 공유 유니폼 초기화
+  SHARED.uSunView.value = new THREE.Vector3(0, 1, 0); SHARED.uUpView.value = new THREE.Vector3(0, 1, 0); SHARED.uSunColT.value = new THREE.Color(1, 1, 1);
   initReflectVecs();
   RT._dbSize = new THREE.Vector2();
   POST.gradeTop = new THREE.Color(0xfff0d0); POST.gradeBot = new THREE.Color(0x6fb0ff);
@@ -1442,7 +1446,7 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.9.1',
+  version: 'v5.0',
   get game() { return game; }, P,
   GFX,
   // v4.9 🧭 도약 방향 · 🌪️ 트위스트 · 기술 인식 · ⚖️ 올림픽 심판 검증 핸들
@@ -1659,7 +1663,7 @@ window.__sky = {
     bgmIsOn: () => AudioEngine.isMusicOn()
   },
   aircut: airState,
-  dbg: { S, get scene() { return RT.scene; }, get camera() { return RT.camera; }, get renderer() { return RT.renderer; }, get THREE() { return window.THREE; }, get RT() { return RT; }, AirClip: AIR, get POST() { return POST; } }
+  dbg: { S, SHARED, get scene() { return RT.scene; }, get camera() { return RT.camera; }, get renderer() { return RT.renderer; }, get THREE() { return window.THREE; }, get RT() { return RT; }, AirClip: AIR, get POST() { return POST; } }
 };
 
 init();

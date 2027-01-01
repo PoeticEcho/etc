@@ -251,17 +251,20 @@ export function initSpace() {
         col = mix(col, vec3(0.72, 0.20, 0.95), smoothstep(0.70, 1.0, s) * 0.70);
         float grad = sin(clamp(s, 0.0, 1.0) * 3.14159);
         float a = uK * (0.22 + fres * 1.15) * streak * (0.30 + 0.70 * grad);
-        gl_FragColor = vec4(col * (0.72 + fres * 0.65), clamp(a, 0.0, 1.0));
+        // v5.0: 재진입 플라즈마를 HDR(×2.6~×5)로 올려 블룸 임계값(3.2)을 넘게 한다
+        gl_FragColor = vec4(col * (2.6 + fres * 2.6), clamp(a, 0.0, 1.0));
       }`
   });
   const plasmaCone = new THREE.Mesh(new THREE.ConeGeometry(1.55, 4.8, 28, 12, true), plasmaMat);
   plasmaCone.rotation.x = Math.PI; plasmaCone.frustumCulled = false; plasmaCone.renderOrder = 12;
   plasmaG.add(plasmaCone);
   const plasmaCapMat = new THREE.MeshBasicMaterial({ color: 0xff7a22, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  plasmaCapMat.color.setRGB(6.0, 1.8, 0.28);   // v5.0 HDR 이미시브
   const plasmaCap = new THREE.Mesh(new THREE.SphereGeometry(0.82, 18, 12), plasmaCapMat);
   plasmaCap.position.set(0, -1.5, 0); plasmaCap.scale.set(1, 0.72, 1); plasmaCap.frustumCulled = false; plasmaCap.renderOrder = 12;
   plasmaG.add(plasmaCap);
   const plasmaHaloMat = new THREE.SpriteMaterial({ map: S.tex.halo, color: 0xff8a3a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, fog: false });
+  plasmaHaloMat.color.setRGB(4.6, 1.65, 0.6);   // v5.0 HDR 이미시브 후광
   const plasmaHalo = new THREE.Sprite(plasmaHaloMat);
   plasmaHalo.position.set(0, -1.45, 0); plasmaHalo.scale.set(4.3, 4.3, 1); plasmaHalo.frustumCulled = false; plasmaHalo.renderOrder = 11;
   plasmaG.add(plasmaHalo);
@@ -280,13 +283,14 @@ export function initSpace() {
         float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.2);
         float bands = 0.55 + 0.45 * sin(s * 22.0 - uTime * 26.0 + vUv.x * 8.0);
         float a = uOp * (0.20 + 0.55 * fres) * (0.30 + 0.70 * s) * bands;
-        gl_FragColor = vec4(vec3(0.93, 0.97, 1.0), clamp(a, 0.0, 0.92));
+        gl_FragColor = vec4(vec3(0.93, 0.97, 1.0) * 3.8, clamp(a, 0.0, 0.92));
       }`
   });
   const vaporCone = new THREE.Mesh(new THREE.ConeGeometry(1.38, 3.1, 32, 10, true), vaporMat);
   vaporCone.rotation.x = Math.PI; vaporCone.frustumCulled = false; vaporCone.renderOrder = 13;
   vaporG.add(vaporCone);
   const vaporRingMat = new THREE.MeshBasicMaterial({ color: 0xf2fbff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  vaporRingMat.color.setRGB(4.2, 4.5, 4.8);   // v5.0 소닉붐 확산 링 HDR
   const vaporRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.055, 8, 56), vaporRingMat);
   vaporRing.frustumCulled = false; vaporRing.renderOrder = 13;
   vaporG.add(vaporRing);
@@ -877,11 +881,11 @@ export function updateSpace(rawDt) {
   if (S.shuttle && S.shuttle.lights) {
     const L = S.shuttle.lights, t = S.time || 0;
     const rb = Math.pow(Math.max(0, Math.sin(t * 4.2)), 6);
-    L.red.color.setRGB(0.42 + 0.58 * rb, 0.10 + 0.18 * rb, 0.12 + 0.14 * rb);
+    L.red.color.setRGB((0.42 + 0.58 * rb) * 3.4, (0.10 + 0.18 * rb) * 3.4, (0.12 + 0.14 * rb) * 3.4);
     const cy = 0.72 + 0.28 * Math.sin(t * 2.2);
-    L.cyan.color.setRGB(0.30 * cy, 0.86 * cy, 1.0 * cy);
+    L.cyan.color.setRGB(0.30 * cy * 3.2, 0.86 * cy * 3.2, 1.0 * cy * 3.2);
     const am = 0.68 + 0.32 * Math.sin(t * 3.4 + 1.0);
-    L.amber.color.setRGB(1.0 * am, 0.72 * am, 0.24 * am);
+    L.amber.color.setRGB(1.0 * am * 3.2, 0.72 * am * 3.2, 0.24 * am * 3.2);
   }
 
   // ---- HUD (우주 모드 경고)
