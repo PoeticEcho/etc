@@ -1,6 +1,6 @@
--- rwis_branches.db schema  (built 2026-12-18T14:41:16+09:00)
+-- rwis_branches.db schema  (built 2027-01-01T11:02:59+09:00)
 -- source: https://nonsan-ice-alert.vercel.app/data/branches.json
--- ex-map: https://ex-map.duckdns.org/ (asset 20261212080443924)
+-- ex-map: https://ex-map.duckdns.org/ (asset 20261220215655079)
 
 -- table branch_spans
 CREATE TABLE branch_spans (

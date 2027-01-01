@@ -1,9 +1,9 @@
 {
  "base": "https://ex-map.duckdns.org/",
- "asset_version": "20261212080443924",
- "fetched_at": "2026-12-18T14:38:34+09:00",
+ "asset_version": "20261220215655079",
+ "fetched_at": "2027-01-01T10:46:29+09:00",
  "source": {
-  "data.js": "https://ex-map.duckdns.org/data.js?v=20261212080443924",
+  "data.js": "https://ex-map.duckdns.org/data.js?v=20261220215655079",
   "cctv_catalog.js": "https://ex-map.duckdns.org/cctv_catalog.js"
  },
  "generated": {
@@ -38,28 +38,28 @@
    "긴급구조": 0
   },
   "facility_chunks": 284,
-  "cctv": 4855,
-  "cctv_active": 4747,
-  "cctv_missing": 108
+  "cctv": 5033,
+  "cctv_active": 4685,
+  "cctv_missing": 348
  },
  "files": [
   {
    "name": "data.js",
-   "url": "https://ex-map.duckdns.org/data.js?v=20261212080443924",
+   "url": "https://ex-map.duckdns.org/data.js?v=20261220215655079",
    "http": 200,
    "bytes": 2560172,
    "sha256": "3fa1f7f4c60dc70388d95ef016560d6433999c7d2a686f454b8016fca8aebf79"
   },
   {
    "name": "management_meta.js",
-   "url": "https://ex-map.duckdns.org/management_meta.js?v=20261212080443924",
+   "url": "https://ex-map.duckdns.org/management_meta.js?v=20261220215655079",
    "http": 200,
    "bytes": 23171,
    "sha256": "495956f996302dd26bcc5a088de4daa51f0b37d981b0b2240de20421009451e8"
   },
   {
    "name": "facilities_data.js",
-   "url": "https://ex-map.duckdns.org/facilities_data.js?v=20261212080443924",
+   "url": "https://ex-map.duckdns.org/facilities_data.js?v=20261220215655079",
    "http": 200,
    "bytes": 79695,
    "sha256": "92913e96c5a370be667ad2b87dbb48edd8f13ff8b62164d4573aed8add052562"
@@ -68,8 +68,8 @@
    "name": "cctv_catalog.js",
    "url": "https://ex-map.duckdns.org/cctv_catalog.js",
    "http": 200,
-   "bytes": 1302634,
-   "sha256": "865a35d5e39e94550357336bc8f53f0573b9c0b001d24905839307ea2b53bbfb"
+   "bytes": 1367786,
+   "sha256": "4fa5e5510b40c0c9d1e3c90c80797fed8921976cd6175a84176aa35950b6b88a"
   }
  ],
  "failed_chunks": []
