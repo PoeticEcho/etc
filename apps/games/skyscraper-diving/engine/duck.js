@@ -1,6 +1,8 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.9 — duck.js
-   물 위 3D 러버덕 튜브 (Rubber Duck Ring) — v4.9 조형/재질 리모델링
+   스카이스크래퍼 다이빙 v4.9.1 — duck.js
+   물 위 3D 러버덕 튜브 (Rubber Duck Ring) — v4.9 조형/재질 리모델링 + v4.9.1 부속품 접합 핫픽스
+     · v4.9.1: 머리·목·날개·꼬리가 토러스 표면에서 떠 있던 좌표를 토러스 단면(ringR=0.62·tubeR=0.17)
+       기준으로 다시 앉혀 빈틈 없이 파묻혀 이어지게 수정(머리 높이 하강·목 필렛·단일 물방울 날개·매끄러운 곡선 꼬리)
      · 매끄러운 고세그먼트 토러스 + 캔버스 텍스처(노랑→주황 그라데이션 · 끊김 없는 흰 스트라이프 · 엠보싱 홈)
        → 유광 PBR(MeshPhysicalMaterial: clearcoat · sheen · 환경반사)
      · 입체 돔 눈알 + 흰 캐치라이트 2개 + 눈썹 포인트 + 은은한 핑크 볼터치
@@ -121,15 +123,17 @@ export function buildDuck() {
   torus.rotation.x = Math.PI / 2;
 
   // ---------- 머리 (정수리 살짝 솟음 · 볼록한 볼/턱 · 목 연결 필렛)
-  const hx = R * 1.02, hy = 0.47 * K;
+  // v4.9.1: 머리·목이 토러스 표면 위로 떠 있던 높이(hy=0.47)를 토러스 튜브 속에 아래턱이 파묻히는 높이로 내렸다.
+  const hx = R * 1.02, hy = 0.335 * K;
   const cranium = mk(sph(0.235 * K, 22, 16), bodyMat, spin);
   cranium.position.set(hx, hy + 0.02 * K, 0); cranium.scale.set(1.06, 1.0, 0.98); parts.head++;
   const lowerFace = mk(sph(0.192 * K, 20, 14), bodyMat, spin);
   lowerFace.position.set(hx + 0.010 * K, hy - 0.025 * K, 0); lowerFace.scale.set(0.97, 0.90, 0.95); parts.head++;
   const crown = mk(sph(0.075 * K, 12, 10), bodyMat, spin);
   crown.position.set(hx - 0.02 * K, hy + 0.215 * K, 0); crown.scale.set(1.0, 0.72, 1.0); parts.head++;
-  const neck = mk(sph(0.140 * K, 18, 12), bodyMat, spin);
-  neck.position.set(hx - 0.005 * K, hy - 0.195 * K, 0); neck.scale.set(1.0, 0.56, 0.95); parts.head++;
+  // 목 필렛: 아랫부분이 토러스 튜브 속(중심선 위 y≈0.176)에 잠기고 윗부분이 턱·머리와 겹쳐 빈틈 없이 이어진다
+  const neck = mk(sph(0.150 * K, 20, 14), bodyMat, spin);
+  neck.position.set(hx - 0.020 * K, TR + 0.006 * K, 0); neck.scale.set(0.87, 0.64, 1.08); parts.head++;
 
   // ---------- 부리 (납작·둥근 상·하 2단 + 미소 입선 + 콧구멍)
   const beakBase = mk(sph(0.078 * K, 14, 12), beakMat, spin);
@@ -166,18 +170,55 @@ export function buildDuck() {
   }
 
   // ---------- 날개 (둥근 물방울형 입체 날개 · 양쪽) & 꽁지 꼬리 (위로 말림)
+  // v4.9.1: 떠 있던 좌표를 토러스 표면 기준으로 다시 앉혔다 — 날개·꼬리 밑동 중심을 튜브 속(표면 아래)에 두어
+  //          표면을 뚫고 매끄럽게 이어져 나오고, 꼬리·날개 끝 조각은 앞 조각과 깊게 겹쳐 빈틈이 없다.
+  const WING_A = Math.PI / 2 + 0.16;                    // ±Z 측면에서 살짝 뒤쪽
   for (const s of [-1, 1]) {
-    const wing = mk(sph(0.115 * K, 16, 12), bodyMat, spin);
-    wing.position.set(R * 0.34, 0.185 * K, s * R * 0.66);
-    wing.scale.set(1.42, 0.44, 0.48); wing.rotation.y = s * 0.50; wing.rotation.z = 0.18; wing.rotation.x = s * 0.35; parts.wings++;
-    const tip = mk(sph(0.062 * K, 12, 10), bodyMat, spin);
-    tip.position.set(R * 0.16, 0.235 * K, s * R * 0.80);
-    tip.scale.set(1.10, 0.46, 0.50); tip.rotation.y = s * 0.85; tip.rotation.z = 0.22; tip.rotation.x = s * 0.35; parts.wings++;
+    const phi = s * WING_A;
+    const cx = R * Math.cos(phi), cz = R * Math.sin(phi);             // 토러스 중심선 위 측면 지점
+    const rdx = Math.cos(phi), rdz = Math.sin(phi);                   // 바깥(반지름) 방향
+    const fdx = s * Math.sin(phi), fdz = -s * Math.cos(phi);          // 앞쪽(+X) 접선 방향
+    const ry = -(phi + Math.PI / 2);                                  // 날개 긴축을 링 접선에 정렬
+    const at = (df, dr, y) => [cx + fdx * df + rdx * dr, y, cz + fdz * df + rdz * dr];
+    // 날개: 토러스 옆·윗면에 파묻힌 단일 물방울형 불룩 — 앞쪽은 튜브 속에 넣고 뒤쪽 끝만 살짝 들어올린다
+    const wing = mk(sph(0.135 * K, 20, 16), bodyMat, spin);
+    wing.position.set(...at(-0.025, 0.030, 0.150 * K));
+    wing.scale.set(1.45, 0.52, 0.60); wing.rotation.y = ry; wing.rotation.z = 0.26 * s; parts.wings++;
   }
-  const tailBase = mk(sph(0.082 * K, 14, 10), bodyMat, spin);
-  tailBase.position.set(-R * 1.00, 0.300 * K, 0); tailBase.scale.set(1.0, 1.2, 0.72); tailBase.rotation.z = -0.40; parts.tail++;
-  const tailTip = mk(sph(0.052 * K, 12, 10), bodyMat, spin);
-  tailTip.position.set(-R * 1.085, 0.385 * K, 0); tailTip.scale.set(0.85, 1.1, 0.60); tailTip.rotation.z = -0.60; parts.tail++;
+  // 꼬리: 뒤쪽 상단 튜브 속에서 시작해 위로 매끄럽게 말려 올라가는 물방울 꼬리 (꼬리 곡선을 따라 가늘어지는 단일 꼬리 메시)
+  const tailCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-R * 0.995, 0.100 * K, 0),
+    new THREE.Vector3(-R * 1.020, 0.195 * K, 0),
+    new THREE.Vector3(-R * 1.070, 0.270 * K, 0),
+    new THREE.Vector3(-R * 1.120, 0.320 * K, 0),
+    new THREE.Vector3(-R * 1.160, 0.365 * K, 0)
+  ]);
+  const TAIL_SEG = 18, TAIL_RAD = 12;
+  const tailGeo = new THREE.TubeGeometry(tailCurve, TAIL_SEG, 1, TAIL_RAD, false);
+  {
+    // TubeGeometry 반지름 1로 만든 뒤 꼬리 길이 방향으로 꼭지점을 가늘게 조정(밑동 굵게 → 끝 몽통하게)
+    const pa = tailGeo.attributes.position;
+    for (let i = 0; i <= TAIL_SEG; i++) {
+      const s = i / TAIL_SEG;
+      const rad = 0.086 * Math.sqrt(1 - s * s);
+      const c = tailCurve.getPointAt(s);
+      for (let j = 0; j <= TAIL_RAD; j++) {
+        const vi = i * (TAIL_RAD + 1) + j;
+        pa.setXYZ(vi, c.x + (pa.getX(vi) - c.x) * rad, c.y + (pa.getY(vi) - c.y) * rad, (pa.getZ(vi) - c.z) * rad * 0.82);
+      }
+    }
+    pa.needsUpdate = true; tailGeo.computeVertexNormals();
+    // 둘레 이음매(j=0 ↔ j=TAIL_RAD) 꼭지점 노멀을 평균내 이음매 없이 매끄럽게
+    const na = tailGeo.attributes.normal;
+    for (let i = 0; i <= TAIL_SEG; i++) {
+      const a0 = i * (TAIL_RAD + 1), a1 = a0 + TAIL_RAD;
+      const nx = (na.getX(a0) + na.getX(a1)) * 0.5, ny = (na.getY(a0) + na.getY(a1)) * 0.5, nz = (na.getZ(a0) + na.getZ(a1)) * 0.5;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      na.setXYZ(a0, nx / l, ny / l, nz / l); na.setXYZ(a1, nx / l, ny / l, nz / l);
+    }
+    na.needsUpdate = true;
+  }
+  mk(tailGeo, bodyMat, spin); parts.tail++;
 
   // ---------- 입체 공기주입 밸브(마개)
   const va = -2.35;
