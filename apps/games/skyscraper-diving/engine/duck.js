@@ -1,10 +1,14 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.8 — duck.js
-   물 위 3D 러버덕 튜브 (Rubber Duck Ring)
-     · 수영장 수면(y=0)에 떠 있는 노란 튜브 + 러버덕 머리(부리·눈·꼬리)
-     · 판마다 기본 수평 점프 착수점 근처에 살짝 랜덤 배치(jitter) + 아주 느린 표류(drift)
-     · 입수 지점이 튜브 중심 반경 catchR 안이면 통과: +DUCK! 토스트 · +1.0점 · 꽥꽥 사운드
-       → 그 순간부터 튜브가 다이버 허리에 끼어 함께 잠수·부상한다(riding)
+   스카이스크래퍼 다이빙 v4.9 — duck.js
+   물 위 3D 러버덕 튜브 (Rubber Duck Ring) — v4.9 조형/재질 리모델링
+     · 매끄러운 고세그먼트 토러스 + 캔버스 텍스처(노랑→주황 그라데이션 · 끊김 없는 흰 스트라이프 · 엠보싱 홈)
+       → 유광 PBR(MeshPhysicalMaterial: clearcoat · sheen · 환경반사)
+     · 입체 돔 눈알 + 흰 캐치라이트 2개 + 눈썹 포인트 + 은은한 핑크 볼터치
+     · 뾰족한 원뿔 대신 납작·둥근 상·하 2단 오리 부리 + 살짝 벌린 미소 입선 + 콧구멍
+     · 볼록한 볼/턱 · 정수리 살짝 솟음 · 매끄러운 목 연결 필렛
+     · 둥근 물방울형 입체 날개(양쪽) · 위로 말린 꽁지 꼬리 · 입체 공기주입 밸브(마개)
+     · 물 위에 떠 있을 때 튜브 주변의 잔물결 링 2겹(가볍게 맥동 — 매 프레임 할당 0)
+     · 판정/연출 100% 보존: 통과 반경 catchR(0.8m) · +DUCK! +1.0점 · 허리에 끼고 잠수/부상/리플레이
    ============================================================================ */
 import { clamp, lerp, TAU, P, POOL, DUCK, SPACE } from './constants.js';
 import { S, RT, HOOKS, UI } from './state.js';
@@ -16,56 +20,196 @@ export const DUCK_ST = {
   x: 0, z: 0, baseX: 0, baseZ: 0, y: DUCK.floatY,
   phX: 0, phZ: 0, t: 0,
   riding: false, caught: false, visible: true,
-  catches: 0, lastEntry: null, lastPred: 0
+  catches: 0, lastEntry: null, lastPred: 0,
+  // v4.9 리모델링 메타(검증용) + 수면 잔물결 링
+  model: null, ripple: null, ring2: null, ripMat1: null, ripMat2: null
 };
 
-// ------------------------------------------------------------------ 3D 메시
+// ------------------------------------------------------------------ v4.9 튜브 텍스처 (끊김 없는 스트라이프 + 노랑→주황 그라데이션 + 엠보싱 홈)
+// TorusGeometry UV: u = 링 둘레(가로) · v = 튜브 단면(세로). v=0.75가 튜브 위쪽, v=0.25가 물속 아래쪽.
+function makeDuckTubeTexture() {
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
+  const g = cv.getContext('2d');
+  // 세로(y) 그라데이션: canvas y=0 → v=1(=0 외측 적도) · y=64 → v=0.75(위) · y=128 → v=0.5(안쪽) · y=191 → v=0.25(아래)
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.00, '#ffd83a');   // 외측 적도
+  grad.addColorStop(0.22, '#fff27e');   // 위쪽 하이라이트
+  grad.addColorStop(0.48, '#ffd633');   // 안쪽
+  grad.addColorStop(0.74, '#f59a12');   // 아래(물속) 살짝 따뜻한 주황
+  grad.addColorStop(0.88, '#ffc42a');
+  grad.addColorStop(1.00, '#ffd83a');
+  g.fillStyle = grad; g.fillRect(0, 0, 1024, 256);
+  // 미세한 비닐 광택 띠(위쪽 v≈0.75) — 부드럽게
+  const sheen = g.createLinearGradient(0, 32, 0, 96);
+  sheen.addColorStop(0, 'rgba(255,255,255,0)'); sheen.addColorStop(0.5, 'rgba(255,255,245,0.20)'); sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = sheen; g.fillRect(0, 32, 1024, 64);
+  // 흰 스트라이프 6개 (u 방향 밴드 → 튜브 단면을 따라 매끄럽게 한 바퀴 감긴다 — 지그재그로 끊기지 않음)
+  const stripes = [0.08, 0.25, 0.42, 0.585, 0.75, 0.915];
+  const w = 62;
+  for (const c of stripes) {
+    const x = c * 1024 - w / 2;
+    const sg = g.createLinearGradient(0, 0, 0, 256);
+    sg.addColorStop(0.00, '#ffffff'); sg.addColorStop(0.20, '#ffffff'); sg.addColorStop(0.46, '#f4f9ff');
+    sg.addColorStop(0.72, '#c9d6e8'); sg.addColorStop(0.90, '#f2f6fc'); sg.addColorStop(1.00, '#ffffff');
+    g.fillStyle = sg;
+    // 둥근 사각형(밴드) — 좌우 끝 라운딩
+    const r = 16;
+    g.beginPath();
+    g.moveTo(x + r, 0); g.lineTo(x + w - r, 0); g.quadraticCurveTo(x + w, 0, x + w, r);
+    g.lineTo(x + w, 256 - r); g.quadraticCurveTo(x + w, 256, x + w - r, 256);
+    g.lineTo(x + r, 256); g.quadraticCurveTo(x, 256, x, 256 - r);
+    g.lineTo(x, r); g.quadraticCurveTo(x, 0, x + r, 0); g.closePath(); g.fill();
+    // 엠보싱 홈(밴드 양옆 얇은 음영)
+    g.fillStyle = 'rgba(176,112,0,0.30)';
+    g.fillRect(x - 3, 0, 3, 256); g.fillRect(x + w, 0, 3, 256);
+    g.fillStyle = 'rgba(255,255,255,0.24)';
+    g.fillRect(x - 6, 0, 2, 256); g.fillRect(x + w + 4, 0, 2, 256);
+  }
+  // 밴드 사이 은은한 공기주머니 주름(가로 엠보싱 곡선)
+  g.strokeStyle = 'rgba(190,120,0,0.16)'; g.lineWidth = 3;
+  for (let i = 0; i < 6; i++) {
+    const mid = ((stripes[i] + (stripes[(i + 1) % 6] + (i === 5 ? 1 : 0))) / 2) * 1024;
+    g.beginPath(); g.moveTo(mid, 14); g.bezierCurveTo(mid + 8, 70, mid - 8, 186, mid, 242); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+  try { tex.anisotropy = Math.min(8, RT.renderer ? RT.renderer.capabilities.getMaxAnisotropy() : 4); } catch (e) {}
+  return tex;
+}
+
+// ------------------------------------------------------------------ 3D 메시 (v4.9 리모델링)
 export function buildDuck() {
   if (!RT.scene || !window.THREE) return;
   const g = new THREE.Group(); g.name = 'rubberDuckRing';
   const spin = new THREE.Group(); g.add(spin);
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xffcf1a, roughness: 0.34, metalness: 0.0, emissive: 0x4a3400, emissiveIntensity: 0.30, envMapIntensity: 0.8 });
-  const orange = new THREE.MeshStandardMaterial({ color: 0xff8b1a, roughness: 0.42, metalness: 0.0, emissive: 0x5a2400, emissiveIntensity: 0.30, envMapIntensity: 0.7 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.22, metalness: 0.0 });
-  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.30, metalness: 0.0, emissive: 0x333333, emissiveIntensity: 0.2 });
-  const mk = (geo, mat, parent) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false; parent.add(m); return m; };
-
-  // 노란 튜브 (도넛) — XZ 평면에 눕힌다 (축 = Y)
-  const torus = mk(new THREE.TorusGeometry(R, TR, 16, 44), yellow, spin);
-  torus.rotation.x = Math.PI / 2;
-  // 튜브 장식: 흰색 얇은 밴드 3개 (수영용 링 느낌)
-  for (let i = 0; i < 3; i++) {
-    const band = mk(new THREE.TorusGeometry(R, TR * 1.02, 8, 40, 0.36), white, spin);
-    band.rotation.x = Math.PI / 2;
-    band.rotation.z = i * TAU / 3 + 0.5;
-  }
-  // 러버덕 머리 (튜브 +X 쪽 위에 얹힘) — 크기는 링 반지름 R 에 비례
   const K = R / 0.62;                                   // 기준 링(R=0.62) 대비 배율
-  const head = mk(new THREE.SphereGeometry(0.26 * K, 20, 16), yellow, spin);
-  head.position.set(R * 0.98, 0.34 * K, 0); head.scale.set(1.06, 1.0, 0.95);
-  // 부리 (주황 원뿔 → +X)
-  const beak = mk(new THREE.ConeGeometry(0.095 * K, 0.22 * K, 12), orange, spin);
-  beak.position.set(R * 0.98 + 0.30 * K, 0.30 * K, 0); beak.rotation.z = -Math.PI / 2;
-  const beakLow = mk(new THREE.SphereGeometry(0.072 * K, 10, 8), orange, spin);
-  beakLow.position.set(R * 0.98 + 0.20 * K, 0.235 * K, 0); beakLow.scale.set(1.25, 0.5, 0.9);
-  // 눈 (검은 구슬 + 흰 하이라이트)
+
+  // ---------- 재질 (유광 고무/비닐 PBR)
+  const tubeMat = new THREE.MeshPhysicalMaterial({
+    map: makeDuckTubeTexture(), color: 0xffffff, roughness: 0.26, metalness: 0.0,
+    clearcoat: 0.85, clearcoatRoughness: 0.14, sheen: 0.32, sheenRoughness: 0.45, sheenColor: new THREE.Color(0xfff3b0),
+    emissive: 0x3a2600, emissiveIntensity: 0.16, envMapIntensity: 1.05
+  });
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffd633, roughness: 0.30, metalness: 0.0, clearcoat: 0.82, clearcoatRoughness: 0.16,
+    sheen: 0.30, sheenRoughness: 0.45, sheenColor: new THREE.Color(0xfff1a8),
+    emissive: 0x3a2600, emissiveIntensity: 0.16, envMapIntensity: 0.95
+  });
+  const beakMat = new THREE.MeshPhysicalMaterial({
+    color: 0xff9a1c, roughness: 0.32, metalness: 0.0, clearcoat: 0.78, clearcoatRoughness: 0.18,
+    emissive: 0x4a2000, emissiveIntensity: 0.18, envMapIntensity: 0.85
+  });
+  const beakLowMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf07f12, roughness: 0.34, metalness: 0.0, clearcoat: 0.74, clearcoatRoughness: 0.2,
+    emissive: 0x4a1c00, emissiveIntensity: 0.18, envMapIntensity: 0.8
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x6b2c08, roughness: 0.45, metalness: 0.0, envMapIntensity: 0.3 });
+  const browMat = new THREE.MeshStandardMaterial({ color: 0x8a4a12, roughness: 0.5, metalness: 0.0, envMapIntensity: 0.25 });
+  const eyeMat = new THREE.MeshPhysicalMaterial({ color: 0x1b120d, roughness: 0.06, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.05, envMapIntensity: 1.1 });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const blushMat = new THREE.MeshStandardMaterial({ color: 0xff7f9a, transparent: true, opacity: 0.46, roughness: 0.85, metalness: 0.0, depthWrite: false, emissive: 0x5a1a26, emissiveIntensity: 0.25 });
+  const valveMat = new THREE.MeshPhysicalMaterial({ color: 0xfff4d6, roughness: 0.32, metalness: 0.0, clearcoat: 0.7, clearcoatRoughness: 0.2, emissive: 0x3a2a10, emissiveIntensity: 0.12, envMapIntensity: 0.8 });
+  const valveCapMat = new THREE.MeshPhysicalMaterial({ color: 0xffa51f, roughness: 0.3, metalness: 0.0, clearcoat: 0.8, clearcoatRoughness: 0.16, emissive: 0x4a2000, emissiveIntensity: 0.18, envMapIntensity: 0.9 });
+
+  const mk = (geo, mat, parent) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false; parent.add(m); return m; };
+  const sph = (rad, ws, hs) => new THREE.SphereGeometry(rad, ws || 16, hs || 12);
+  const parts = { head: 0, beak: 0, eyes: 0, glints: 0, brows: 0, blush: 0, wings: 0, tail: 0, valve: 0, stripes: 6 };
+
+  // ---------- 튜브 본체 (매끄러운 고세그먼트 토러스 · XZ 평면에 눕힌다)
+  const torus = mk(new THREE.TorusGeometry(R, TR, 22, 64), tubeMat, spin);
+  torus.rotation.x = Math.PI / 2;
+
+  // ---------- 머리 (정수리 살짝 솟음 · 볼록한 볼/턱 · 목 연결 필렛)
+  const hx = R * 1.02, hy = 0.47 * K;
+  const cranium = mk(sph(0.235 * K, 22, 16), bodyMat, spin);
+  cranium.position.set(hx, hy + 0.02 * K, 0); cranium.scale.set(1.06, 1.0, 0.98); parts.head++;
+  const lowerFace = mk(sph(0.192 * K, 20, 14), bodyMat, spin);
+  lowerFace.position.set(hx + 0.010 * K, hy - 0.025 * K, 0); lowerFace.scale.set(0.97, 0.90, 0.95); parts.head++;
+  const crown = mk(sph(0.075 * K, 12, 10), bodyMat, spin);
+  crown.position.set(hx - 0.02 * K, hy + 0.215 * K, 0); crown.scale.set(1.0, 0.72, 1.0); parts.head++;
+  const neck = mk(sph(0.140 * K, 18, 12), bodyMat, spin);
+  neck.position.set(hx - 0.005 * K, hy - 0.195 * K, 0); neck.scale.set(1.0, 0.56, 0.95); parts.head++;
+
+  // ---------- 부리 (납작·둥근 상·하 2단 + 미소 입선 + 콧구멍)
+  const beakBase = mk(sph(0.078 * K, 14, 12), beakMat, spin);
+  beakBase.position.set(hx + 0.108 * K, hy - 0.010 * K, 0); beakBase.scale.set(0.95, 0.66, 0.98); parts.beak++;
+  const beakU = mk(sph(0.100 * K, 18, 12), beakMat, spin);
+  beakU.position.set(hx + 0.190 * K, hy + 0.012 * K, 0); beakU.scale.set(1.38, 0.42, 1.02); parts.beak++;
+  const beakUTip = mk(sph(0.062 * K, 14, 10), beakMat, spin);
+  beakUTip.position.set(hx + 0.285 * K, hy + 0.006 * K, 0); beakUTip.scale.set(0.92, 0.44, 1.18); parts.beak++;
+  const beakL = mk(sph(0.088 * K, 16, 12), beakLowMat, spin);
+  beakL.position.set(hx + 0.180 * K, hy - 0.028 * K, 0); beakL.scale.set(1.18, 0.30, 0.90); parts.beak++;
+  const beakLTip = mk(sph(0.050 * K, 12, 10), beakLowMat, spin);
+  beakLTip.position.set(hx + 0.255 * K, hy - 0.034 * K, 0); beakLTip.scale.set(0.88, 0.32, 1.05); parts.beak++;
+  // 살짝 벌려 미소 짓는 입선 (상·하 부리 사이 얇은 타원 링)
+  const smile = mk(new THREE.TorusGeometry(0.100 * K, 0.0075 * K, 6, 26), darkMat, spin);
+  smile.rotation.x = Math.PI / 2; smile.scale.set(1.36, 1.0, 0.98); smile.position.set(hx + 0.186 * K, hy - 0.008 * K, 0); smile.castShadow = false; parts.beak++;
+  // 콧구멍 2개
   for (const s of [-1, 1]) {
-    const eye = mk(new THREE.SphereGeometry(0.046 * K, 10, 8), dark, spin);
-    eye.position.set(R * 0.98 + 0.11 * K, 0.435 * K, s * 0.125 * K);
-    const hl = mk(new THREE.SphereGeometry(0.016 * K, 8, 6), white, spin);
-    hl.position.set(R * 0.98 + 0.145 * K, 0.452 * K, s * 0.115 * K); hl.castShadow = false;
+    const n = mk(sph(0.011 * K, 8, 6), darkMat, spin);
+    n.position.set(hx + 0.250 * K, hy + 0.046 * K, s * 0.024 * K); n.scale.set(1.0, 0.55, 1.0); n.castShadow = false;
   }
-  // 꼬리 (뒤쪽 −X 로 살짝 들린 꼬리깃)
-  const tail = mk(new THREE.ConeGeometry(0.11 * K, 0.26 * K, 10), yellow, spin);
-  tail.position.set(-R * 0.98, 0.30 * K, 0); tail.rotation.z = Math.PI / 2 + 0.55; tail.scale.set(1, 1, 0.6);
-  // 옆 날개 혹 (양옆)
+
+  // ---------- 눈 (입체 돔 안구 + 캐치라이트 2개 + 눈썹 포인트) & 핑크 볼터치
   for (const s of [-1, 1]) {
-    const wing = mk(new THREE.SphereGeometry(0.14 * K, 12, 8), yellow, spin);
-    wing.position.set(R * 0.42, 0.24 * K, s * (R * 0.72)); wing.scale.set(1.25, 0.55, 0.55);
+    const eye = mk(sph(0.056 * K, 16, 12), eyeMat, spin);
+    eye.position.set(hx + 0.160 * K, hy + 0.100 * K, s * 0.140 * K); eye.scale.set(0.72, 1.05, 0.92); parts.eyes++;
+    const gl1 = mk(sph(0.019 * K, 10, 8), glintMat, spin);
+    gl1.position.set(hx + 0.186 * K, hy + 0.128 * K, s * 0.162 * K); gl1.castShadow = false; parts.glints++;
+    const gl2 = mk(sph(0.010 * K, 8, 6), glintMat, spin);
+    gl2.position.set(hx + 0.180 * K, hy + 0.075 * K, s * 0.172 * K); gl2.castShadow = false; parts.glints++;
+    const brow = mk(sph(1, 10, 8), browMat, spin);
+    brow.position.set(hx + 0.160 * K, hy + 0.166 * K, s * 0.128 * K); brow.scale.set(0.024 * K, 0.005 * K, 0.016 * K); brow.rotation.z = 0.35 * s; brow.rotation.y = -0.35 * s; brow.castShadow = false; parts.brows++;
+    const blush = mk(sph(0.05 * K, 12, 10), blushMat, spin);
+    blush.position.set(hx + 0.175 * K, hy + 0.005 * K, s * 0.158 * K); blush.scale.set(0.36, 0.5, 0.75); blush.castShadow = false; parts.blush++;
   }
+
+  // ---------- 날개 (둥근 물방울형 입체 날개 · 양쪽) & 꽁지 꼬리 (위로 말림)
+  for (const s of [-1, 1]) {
+    const wing = mk(sph(0.115 * K, 16, 12), bodyMat, spin);
+    wing.position.set(R * 0.34, 0.185 * K, s * R * 0.66);
+    wing.scale.set(1.42, 0.44, 0.48); wing.rotation.y = s * 0.50; wing.rotation.z = 0.18; wing.rotation.x = s * 0.35; parts.wings++;
+    const tip = mk(sph(0.062 * K, 12, 10), bodyMat, spin);
+    tip.position.set(R * 0.16, 0.235 * K, s * R * 0.80);
+    tip.scale.set(1.10, 0.46, 0.50); tip.rotation.y = s * 0.85; tip.rotation.z = 0.22; tip.rotation.x = s * 0.35; parts.wings++;
+  }
+  const tailBase = mk(sph(0.082 * K, 14, 10), bodyMat, spin);
+  tailBase.position.set(-R * 1.00, 0.300 * K, 0); tailBase.scale.set(1.0, 1.2, 0.72); tailBase.rotation.z = -0.40; parts.tail++;
+  const tailTip = mk(sph(0.052 * K, 12, 10), bodyMat, spin);
+  tailTip.position.set(-R * 1.085, 0.385 * K, 0); tailTip.scale.set(0.85, 1.1, 0.60); tailTip.rotation.z = -0.60; parts.tail++;
+
+  // ---------- 입체 공기주입 밸브(마개)
+  const va = -2.35;
+  const vx = R * Math.cos(va), vz = R * Math.sin(va);
+  const valveBase = mk(new THREE.TorusGeometry(0.044 * K, 0.013 * K, 8, 20), valveMat, spin);
+  valveBase.rotation.x = Math.PI / 2; valveBase.position.set(vx, TR * 0.97, vz); parts.valve++;
+  const valveStem = mk(new THREE.CylinderGeometry(0.030 * K, 0.038 * K, 0.075 * K, 16), valveMat, spin);
+  valveStem.position.set(vx, TR + 0.028 * K, vz); parts.valve++;
+  const valveCap = mk(new THREE.CylinderGeometry(0.041 * K, 0.035 * K, 0.032 * K, 16), valveCapMat, spin);
+  valveCap.position.set(vx, TR + 0.074 * K, vz); parts.valve++;
+  const valveKnob = mk(sph(0.020 * K, 10, 8), valveCapMat, spin);
+  valveKnob.position.set(vx, TR + 0.094 * K, vz); valveKnob.scale.set(1.0, 0.6, 1.0); parts.valve++;
+
+  // ---------- 수면 잔물결 링 2겹 (물 위에 떠 있을 때만 — 튜브 주변에 가볍게 감김)
+  const ripple = new THREE.Group(); ripple.name = 'duckRipples';
+  const ripMat1 = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide });
+  const ripMat2 = new THREE.MeshBasicMaterial({ color: 0xe6f7ff, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide });
+  const ring1 = new THREE.Mesh(new THREE.RingGeometry(R + TR - 0.015, R + TR + 0.055, 64), ripMat1);
+  ring1.rotation.x = -Math.PI / 2; ring1.renderOrder = 2; ripple.add(ring1);
+  const ring2 = new THREE.Mesh(new THREE.RingGeometry(R + TR + 0.085, R + TR + 0.135, 64), ripMat2);
+  ring2.rotation.x = -Math.PI / 2; ring2.renderOrder = 2; ripple.add(ring2);
+  g.add(ripple);
+
+  // ---------- 폴리곤 계수(검증용)
+  let meshes = 0, tris = 0;
+  g.traverse((o) => { if (o.isMesh) { meshes++; const ge = o.geometry; tris += ge.index ? ge.index.count / 3 : (ge.attributes.position ? ge.attributes.position.count / 3 : 0); } });
+
   g.visible = true;
   RT.scene.add(g);
   DUCK_ST.group = g; DUCK_ST.spin = spin; DUCK_ST.built = true;
+  DUCK_ST.ripple = ripple; DUCK_ST.ring2 = ring2; DUCK_ST.ripMat1 = ripMat1; DUCK_ST.ripMat2 = ripMat2;
+  DUCK_ST.model = { meshes, tris: Math.round(tris), textured: true, physical: true, parts: Object.assign({}, parts), headR: +0.235 * K, tubeSeg: [22, 64] };
   duckRelocate(true);
   return DUCK_ST;
 }
@@ -111,6 +255,16 @@ function placeFloating(rawDt) {
   const bob = DUCK.bobAmp * Math.sin(DUCK_ST.t * DUCK.bobW + DUCK_ST.phX);
   g.position.set(DUCK_ST.x, DUCK.floatY + bob, DUCK_ST.z);
   g.rotation.set(0.045 * Math.sin(DUCK_ST.t * 1.3 + DUCK_ST.phZ), 0, 0.05 * Math.sin(DUCK_ST.t * 1.1 + DUCK_ST.phX));
+  // v4.9 수면 잔물결: 수면(y=0)에 고정 + 아주 가볍게 맥동 (숫자만 갱신 · 할당 0)
+  const rp = DUCK_ST.ripple;
+  if (rp) {
+    rp.visible = true;
+    rp.position.y = 0.012 - g.position.y;
+    const t = DUCK_ST.t;
+    if (DUCK_ST.ring2) { const s = 1 + 0.045 * Math.sin(t * 2.2 + 0.6); DUCK_ST.ring2.scale.set(s, s, 1); }
+    if (DUCK_ST.ripMat1) DUCK_ST.ripMat1.opacity = 0.38 + 0.08 * Math.sin(t * 1.9);
+    if (DUCK_ST.ripMat2) DUCK_ST.ripMat2.opacity = 0.17 + 0.12 * (0.5 + 0.5 * Math.sin(t * 2.2 - 0.5));
+  }
 }
 
 // ------------------------------------------------------------------ 프레임 갱신 (render3D 에서 호출)
@@ -128,6 +282,7 @@ export function updateDuck(rawDt) {
     D.group.position.set(root.position.x + wy * Math.sin(ang), root.position.y + wy * Math.cos(ang), root.position.z);
     D.group.rotation.set(0, 0, -ang);
     D.spin.rotation.y += dt * 0.6;                 // 몸통 축 주위로 살짝 돌아간다
+    if (D.ripple) D.ripple.visible = false;        // 다이버와 함께 잠수할 때는 물결 숨김
   } else {
     floatPos();
     D.spin.rotation.y += dt * 0.22;                // 느리게 둥둥 회전
@@ -154,12 +309,17 @@ export function duckAtEntry(wx) {
 export function duckReplayAttach() { DUCK_ST.riding = true; }
 
 export function duckInfo() {
+  const rp = DUCK_ST.ripple;
   return {
     built: DUCK_ST.built, x: +DUCK_ST.x.toFixed(3), z: +DUCK_ST.z.toFixed(3), y: +DUCK_ST.y.toFixed(3),
     baseX: +DUCK_ST.baseX.toFixed(3), baseZ: +DUCK_ST.baseZ.toFixed(3), pred: +DUCK_ST.lastPred.toFixed(3),
     riding: DUCK_ST.riding, caught: DUCK_ST.caught, catches: DUCK_ST.catches,
     catchR: DUCK.catchR, ringR: R, tubeR: TR, bonus: DUCK.bonus, t: +DUCK_ST.t.toFixed(2),
     lastEntry: DUCK_ST.lastEntry, visible: !!(DUCK_ST.group && DUCK_ST.group.visible),
-    pos: DUCK_ST.group ? { x: +DUCK_ST.group.position.x.toFixed(3), y: +DUCK_ST.group.position.y.toFixed(3), z: +DUCK_ST.group.position.z.toFixed(3), rz: +DUCK_ST.group.rotation.z.toFixed(3) } : null
+    pos: DUCK_ST.group ? { x: +DUCK_ST.group.position.x.toFixed(3), y: +DUCK_ST.group.position.y.toFixed(3), z: +DUCK_ST.group.position.z.toFixed(3), rz: +DUCK_ST.group.rotation.z.toFixed(3) } : null,
+    // v4.9 리모델링 정보
+    model: DUCK_ST.model ? Object.assign({}, DUCK_ST.model) : null,
+    ripple: rp ? { visible: !!rp.visible, y: +rp.position.y.toFixed(3), op1: DUCK_ST.ripMat1 ? +DUCK_ST.ripMat1.opacity.toFixed(3) : null, op2: DUCK_ST.ripMat2 ? +DUCK_ST.ripMat2.opacity.toFixed(3) : null, scale2: DUCK_ST.ring2 ? +DUCK_ST.ring2.scale.x.toFixed(3) : null } : null,
+    spinY: DUCK_ST.spin ? +DUCK_ST.spin.rotation.y.toFixed(3) : null
   };
 }

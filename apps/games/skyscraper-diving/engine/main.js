@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.8 — main.js
+   스카이스크래퍼 다이빙 v4.9 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
@@ -14,8 +14,10 @@
           · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우 + ✨ 배지/결과 카드)
    (v4.8: 올림픽 피니시 리플레이 — 링버퍼 기록 → 결과 카드와 함께 수면 옆 중계 카메라 0.35× 자동 루프 · REPLAY 배지/일시정지/종료
           · 잠수 깊이(depthM) 물리 + 수중 기포·실시간 깊이 표시 + 결과 카드 '잠수 깊이' · 물 위 3D 러버덕 튜브(+DUCK! 보너스))
+   (v4.9: 수직 스와이프 🌪️ 트위스트 · 도약 방향(Forward/Back/Reverse) · ⚖️ 올림픽 심판 모드 토글(기본 OFF·localStorage) + 지정 기술 칩
+          · 결과 카드 수행 기술/DD/시그니처 배지/5인 심판 점수판 · __sky.tricks()/twist()/contract()/olympic()/dir() 핸들)
    ============================================================================ */
-import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, REPLAY, TOD_STORE_KEY, BGM } from './constants.js';
+import { TAU, clamp, lerp, damp, smoothstep, P, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, REPLAY, TOD_STORE_KEY, BGM, TWIST, OLYMPIC_STORE_KEY } from './constants.js';
 import { S, SHARED, W3D, Q, C, CAM, RT, UI, HOOKS } from './state.js';
 import { buildTextures, markerTex } from './textures.js';
 import {
@@ -29,7 +31,8 @@ import {
   initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
   updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
 } from './vfx.js';
-import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo, depthInfo, depthFromEntry, depthQuality, cancelResultTimer } from './physics.js';
+import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo, depthInfo, depthFromEntry, depthQuality, cancelResultTimer, addTwistKick, setTwistVel, twistInfo, trickInfo, contractInfo, setDiveDirPhysics, setOlympicPhysics } from './physics.js';
+import { DIRS, POSTURES, ddFor, diveCode, trickShortName, trickFullName, judgeScores, olympicScore, makeContract, evaluateContract, fmtRev, trackerInfo } from './tricks.js';
 import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
   gfxInfo, gfxResetAdapt, gfxOpenPanel, gfxClosePanel, gfxTogglePanel, gfxUserToggle, gfxQuick, gfxToggleAuto,
@@ -82,6 +85,8 @@ Object.assign(UI, {
 
   hudAlt: document.getElementById('hud-alt'),
   hudRot: document.getElementById('hud-rot'),
+  hudTwistRow: document.getElementById('hud-twist-row'),
+  hudTwist: document.getElementById('hud-twist'),
   hudSpd: document.getElementById('hud-spd'),
   depthGauge: document.getElementById('depth-gauge'),
   depthContainer: document.getElementById('depth-gauge-container'),
@@ -130,7 +135,24 @@ Object.assign(UI, {
   replayPause: document.getElementById('btnReplayPause'),
   replayStop: document.getElementById('btnReplayStop'),
   replayPauseTxt: document.getElementById('replayPauseTxt'),
-  replayLoop: document.getElementById('replayLoop')
+  replayLoop: document.getElementById('replayLoop'),
+  // v4.9 도약 방향 · 올림픽 심판 모드 · 기술/DD/시그니처/심판 점수판 UI
+  inpDiveDir: document.getElementsByName('diveDir'),
+  btnOlympic: document.getElementById('olympicToggle'),
+  contractChip: document.getElementById('contractChip'),
+  contractTxt: document.getElementById('contractTxt'),
+  contractDd: document.getElementById('contractDd'),
+  resKicker: document.getElementById('resKicker'),
+  resTrick: document.getElementById('resTrick'),
+  resTrickCode: document.getElementById('resTrickCode'),
+  resTrickName: document.getElementById('resTrickName'),
+  resTrickDd: document.getElementById('resTrickDd'),
+  resTricks: document.getElementById('resTricks'),
+  resOlympic: document.getElementById('resOlympic'),
+  roJudges: document.getElementById('roJudges'),
+  roCalc: document.getElementById('roCalc'),
+  roTotal: document.getElementById('roTotal'),
+  roMission: document.getElementById('roMission')
 });
 S.gameRef = game;
 
@@ -179,6 +201,67 @@ function cycleTod() {
   const next = TOD_KEYS[(TOD_KEYS.indexOf(cur) + 1) % TOD_KEYS.length];
   try { AudioEngine.unlock(); } catch (e) {}
   return setTodKey(next);
+}
+
+// ------------------------------------------------------------------ v4.9 🧭 도약 방향 (Forward 100 · Back 200 · Reverse 300)
+function getDiveDir() {
+  const arr = UI.inpDiveDir || [];
+  const c = Array.from(arr).find(r => r.checked);
+  return c ? c.value : 'F';
+}
+function syncDirUI() {
+  const k = game.diveDir || 'F';
+  const arr = UI.inpDiveDir || [];
+  for (const r of arr) r.checked = (r.value === k);
+  syncContractUI();
+  return k;
+}
+function setDiveDir(k) {
+  const key = DIRS[k] ? k : 'F';
+  setDiveDirPhysics(key);
+  syncDirUI();
+  return key;
+}
+
+// ------------------------------------------------------------------ v4.9 ⚖️ 올림픽 심판 모드 (기본 OFF · ✨ 그래픽 패널의 설정 토글 · localStorage)
+function syncOlympicUI() {
+  const on = !!game.olympic;
+  const b = UI.btnOlympic || (UI.btnOlympic = document.getElementById('olympicToggle'));
+  if (b) { b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }
+}
+function syncContractUI() {
+  const el = UI.contractChip || (UI.contractChip = document.getElementById('contractChip'));
+  if (!el) return;
+  const c = game.contract;
+  const st = game.state;
+  const show = !!(game.olympic && c && (st === 'ready' || st === 'spring' || st === 'diving'));
+  el.classList.toggle('hidden', !show);
+  el.setAttribute('aria-hidden', show ? 'false' : 'true');
+  if (show) {
+    if (UI.contractTxt) UI.contractTxt.textContent = c.name;
+    if (UI.contractDd) UI.contractDd.textContent = 'DD ' + c.dd.toFixed(1);
+    el.classList.toggle('warn', (game.diveDir || 'F') !== c.dirKey);
+  } else el.classList.remove('warn');
+}
+function setOlympic(on) {
+  const v = setOlympicPhysics(!!on);
+  try { localStorage.setItem(OLYMPIC_STORE_KEY, v ? '1' : '0'); } catch (e) {}
+  syncOlympicUI();
+  // 대기 중이면 새 모드에 맞게 지정 기술(Contract)을 다시 뽑는다 (리셋 훅이 계약·칩·리플레이를 정리)
+  if (game.state === 'ready') resetGame(false);
+  syncContractUI();
+  return v;
+}
+function olympicUI() {
+  const el = UI.contractChip; const c = game.contract; const e = game.entry;
+  const b = UI.btnOlympic;
+  return {
+    on: !!game.olympic, ls: (() => { try { return localStorage.getItem(OLYMPIC_STORE_KEY); } catch (err) { return null; } })(),
+    toggle: b ? { on: b.classList.contains('on'), checked: b.getAttribute('aria-checked') } : null,
+    contract: c ? Object.assign({}, c) : null, selectedDir: game.diveDir || 'F',
+    chip: el ? { hidden: el.classList.contains('hidden'), warn: el.classList.contains('warn'), text: (el.innerText || '').replace(/\s+/g, ' ').trim(), box: (() => { const r = el.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; })() } : null,
+    result: e && e.olympic ? e.olympic : null
+  };
 }
 
 // ------------------------------------------------------------------ v4.4 제자리 점프 타이밍 UI
@@ -895,7 +978,7 @@ function resize() { resize3D(); }
 
 // ------------------------------------------------------------------ 훅 연결
 HOOKS.setDiverMood = setDiverMood;
-HOOKS.onState = () => { try { updateTopHint(); } catch (e) {} };   // v4.2: ready/diving/finished 상태에 따라 모바일 힌트 강도(dim) 갱신
+HOOKS.onState = () => { try { updateTopHint(); } catch (e) {} try { syncContractUI(); } catch (e) {} };   // v4.2: ready/diving/finished 상태에 따라 모바일 힌트 강도(dim) 갱신 · v4.9 지정 기술 칩
 HOOKS.clearSplash3 = clearSplash3;
 HOOKS.getSpineBend = getSpineBend;   // v3.1: TUCK 허리 굽힘 보정 (골반→머리 벡터 기준 입수각 판정)
 HOOKS.onReset = (full) => {
@@ -908,6 +991,8 @@ HOOKS.onReset = (full) => {
   // v4.8: 리플레이 기록/재생 리셋 + 러버덕 튜브를 이번 판 착수점 근처로 재배치
   try { replayReset(); } catch (e) {}
   try { duckRelocate(); } catch (e) {}
+  // v4.9 올림픽 심판 모드 지정 기술(Contract) 칩 갱신
+  try { syncContractUI(); } catch (e) {}
 };
 HOOKS.onReset3D = (H) => {
   if (game.spaceMode) buildSpaceWorld(H); else buildWorld(H, false);
@@ -1111,7 +1196,22 @@ function isSpringSkip(target) {
   if (target.closest('#btn-jump')) return false;
   return !!target.closest('button, a, input, label, .gfx-panel, .showcase-nav-btn');
 }
-const PTR = { id: null, x0: 0, y0: 0, mode: 'idle', spread0: 0, t0: 0, armTarget: null, moves: 0, domWrites: 0 };
+const PTR = { id: null, x0: 0, y0: 0, mode: 'idle', spread0: 0, t0: 0, armTarget: null, moves: 0, domWrites: 0, twistFed: 0, twistTy: 0, keepTuck: false };
+// v4.9 🌪️ 수직 스와이프 = 트위스트(세로축 나사 회전): 누적 수직 이동 stepPx(48px)마다 반 바퀴(½ Twist) 킥 (DOM 0 · 숫자만 기록)
+function twistFeed(ty) {
+  PTR.twistTy = ty;
+  const want = ty / TWIST.stepPx;
+  const d = want - PTR.twistFed;
+  if (Math.abs(d) >= 1) {
+    const whole = d > 0 ? Math.floor(d) : Math.ceil(d);
+    PTR.twistFed += whole;
+    addTwistKick(whole);
+    if (HOOKS.audioWhoosh) { try { HOOKS.audioWhoosh(0.34, 'tap'); } catch (err) {} }
+    if (PTR.keepTuck) game.diver.holdT = Math.max(game.diver.holdT || 0, P.tapWindow + 1);
+    return whole;
+  }
+  return 0;
+}
 function springInput() {
   const sp = game.spring;
   if (game.state !== 'spring' || !sp || !sp.active) return false;
@@ -1141,9 +1241,14 @@ function handleInputStart(e) {
 }
 function handleInputEnd(e) {
   if (e && e.pointerId !== undefined && PTR.id !== null && e.pointerId !== PTR.id) return;
+  // v4.9 트위스트: 손을 뗄 때 남은 수직 이동이 residualPx 이상이면 비례 킥
+  if (PTR.mode === 'twist') {
+    const resid = PTR.twistTy / TWIST.stepPx - PTR.twistFed;
+    if (Math.abs(resid) >= TWIST.residualPx / TWIST.stepPx) addTwistKick(resid);
+  }
   game.input.isTouching = false;
   game.input.isDragging = false;
-  PTR.id = null; PTR.mode = 'idle';
+  PTR.id = null; PTR.mode = 'idle'; PTR.keepTuck = false;
 }
 // v4.7 스와이프 최적화: 포인터 이동 핸들러는 '목표 숫자'만 기록한다 (DOM 쓰기 0 · getBoundingClientRect 0 · 레이아웃 읽기 0).
 //  · 목표는 시작점 기준 절대값(PTR.spread0 + tx/swipePx) — 증분 누적이 아니라서 흔들림/지터가 없다.
@@ -1166,12 +1271,23 @@ function handleInputMove(e) {
         const t = setArmTarget(clamp(PTR.spread0 + tx / ARM.swipePx, 0, 1));
         PTR.armTarget = t;
         if (HOOKS.audioWhoosh) { try { HOOKS.audioWhoosh(0.46, 'hold'); } catch (err) {} }
+      } else if (Math.abs(ty) >= TWIST.swipeThresh && Math.abs(ty) > Math.abs(tx) * TWIST.verticalRatio) {
+        // v4.9 수직 우세 스와이프 = 🌪️ 트위스트(세로축 나사 회전) — 좌우 스와이프(각도 분리)와 절대 충돌하지 않는다
+        //  · 이미 TUCK 으로 꿹 누르고 있던 경우(holdT > tapWindow)에는 Tuck 자세를 유지한 채 나사 회전
+        //  · 짧게 탭하자마자 수직으로 쓸면 TUCK 없이 스트레이트 트위스트
+        PTR.mode = 'twist';
+        PTR.keepTuck = ((game.diver.holdT || 0) > P.tapWindow);
+        PTR.twistFed = 0; PTR.twistTy = ty;
+        if (!PTR.keepTuck) { game.input.isTouching = false; game.diver.wasTouch = false; game.diver.holdT = 0; }
+        twistFeed(ty);
       }
     } else if (PTR.mode === 'swipe') {
       // 오른쪽으로 쓸면 팔 벌리기(느려짐), 왼쪽으로 쓰면 모으기(빨라짐) — 목표만 기록 (setArmTarget 내부 targetEps 미만 변화는 무시)
       const t = clamp(PTR.spread0 + tx / ARM.swipePx, 0, 1);
       const prev = PTR.armTarget == null ? -1 : PTR.armTarget;
       if (Math.abs(t - prev) >= ARM.targetEps) PTR.armTarget = setArmTarget(t);
+    } else if (PTR.mode === 'twist') {
+      twistFeed(ty);
     }
   } else if (game.cameraMode === 'fixed' && CAM.freeze) {
     const s = 0.035;
@@ -1204,6 +1320,23 @@ function bindInputs() {
   UI.inpJump.addEventListener('input', updateLabels);
   UI.inpRun.addEventListener('input', updateLabels);
   UI.inpRotSkill.addEventListener('input', updateLabels);
+
+  // v4.9 🧭 도약 방향 라디오 (앞 100 · 뒤 200 · 리버스 300)
+  if (UI.inpDiveDir && UI.inpDiveDir.length) {
+    for (const r of Array.from(UI.inpDiveDir)) {
+      r.addEventListener('change', () => { if (r.checked) { try { AudioEngine.unlock(); } catch (err) {} setDiveDir(r.value); } });
+    }
+  }
+  // v4.9 ⚖️ 올림픽 심판 모드 토글 (✨ 그래픽 패널 — 기본 OFF)
+  if (UI.btnOlympic) {
+    UI.btnOlympic.addEventListener('pointerdown', (e) => e.stopPropagation());
+    UI.btnOlympic.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { AudioEngine.unlock(); } catch (err) {}
+      setOlympic(!game.olympic);
+      try { UI.btnOlympic.blur(); } catch (err) {}
+    });
+  }
 
   UI.btnJump.addEventListener('click', startDive);
   UI.btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); startDive(); });
@@ -1283,6 +1416,10 @@ function init() {
   updateLabels();
   // v4.4 저장된 시간대 복원 (낮·노을·야경)
   try { const t = localStorage.getItem(TOD_STORE_KEY); if (t && TOD_INFO[t]) { S.todKey = t; S.todEnvBase = TOD_INFO[t].env; } } catch (e) {}
+  // v4.9 ⚖️ 올림픽 심판 모드 저장값 복원 (기본 OFF) · 도약 방향 기본 Forward
+  try { game.olympic = localStorage.getItem(OLYMPIC_STORE_KEY) === '1'; } catch (e) { game.olympic = false; }
+  syncOlympicUI();
+  setDiveDir(getDiveDir());
   boot3D();
   try { if (W3D.ok) setTimeOfDay(S.todKey || 'day'); } catch (e) {}
   todUI();
@@ -1298,15 +1435,34 @@ function init() {
   try { AudioEngine.bgmPrefetch(game.spaceMode ? 'space' : (S.todKey || 'day')); } catch (e) {}
   syncSlowUI();
   syncSpaceUI();
+  syncContractUI();
   lastNow = performance.now();
   requestAnimationFrame(frame);
 }
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v4.8',
+  version: 'v4.9',
   get game() { return game; }, P,
   GFX,
+  // v4.9 🧭 도약 방향 · 🌪️ 트위스트 · 기술 인식 · ⚖️ 올림픽 심판 검증 핸들
+  dir: (k) => (k === undefined ? (game.diveDir || 'F') : setDiveDir(k)),
+  dirInfo: () => ({ dir: game.diveDir || 'F', dirKey: game.diver.dirKey || 'F', facing: +(game.diver.diveYaw || 0).toFixed(3), dirs: Object.keys(DIRS), selected: getDiveDir() }),
+  olympic: (on) => (on === undefined ? olympicUI() : setOlympic(!!on)),
+  olympicUI: () => olympicUI(),
+  contract: () => contractInfo(),
+  tricks: () => trickInfo(),
+  tracker: () => trackerInfo(),
+  twist: () => twistInfo(),
+  twistKick: (units) => addTwistKick(units == null ? 1 : units),
+  twistVel: (v) => setTwistVel(v),
+  model: {
+    dirs: DIRS, postures: POSTURES,
+    ddFor: (h, p, d, t) => ddFor(h, p, d, t), diveCode: (h, p, d, t) => diveCode(h, p, d, t),
+    shortName: (h, p, t) => trickShortName(h, p, t), fullName: (d, h, p, t) => trickFullName(d, h, p, t),
+    fmtRev: (h) => fmtRev(h), judgeScores: (s) => judgeScores(s), olympicScore: (s, dd) => olympicScore(s, dd),
+    makeContract: (o) => makeContract(o), evaluateContract: (c, p) => evaluateContract(c, p)
+  },
   // v4.4 제자리 점프 · 시간대 · 입수각 미니 게이지 · 코칭 검증 핸들
   spring: () => Object.assign(springInfo(), { ringShown: game.spring.ringShown || 0 }),
   springTap: (g) => springTap(g),

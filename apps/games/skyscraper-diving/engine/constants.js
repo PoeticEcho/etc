@@ -79,7 +79,8 @@ export const SPACE_UNLOCK_KEY = 'skyscraper-diving-space-unlocked-v1';
 export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
-export const APP_VERSION = 'v4.8';
+export const OLYMPIC_STORE_KEY = 'skyscraper-diving-olympic-v1';   // v4.9 올림픽 심판 모드 ON/OFF 저장 키 (기본 OFF)
+export const APP_VERSION = 'v4.9';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
@@ -186,6 +187,57 @@ export const GRACE = {
   windowUnits: 6.0,     // 같은 값의 dt 단위(0.10 × 60)
   ring: 64,             // 낙하 중 입수각 오차 링버퍼 크기
   badge: '✨ 0.1초 세이프 ON'
+};
+
+// ------------------------------------------------------------------ v4.9 🌪️ 트위스트 (세로축 나사 회전 · 수직 스와이프)
+// 기존 좌우 스와이프(팔 벌리기 armSpread) · 탭/홀드(가로축 공중제비 rot) 와 겹치지 않게 '수직 우세' 스와이프로 분리한다.
+//  · pointermove 는 |ty| ≥ swipeThresh && |ty| > |tx| * verticalRatio 일 때만 twist 모드로 전환(좌우는 기존 |tx| ≥ 14 && |tx| > |ty|).
+//  · 수직 이동 stepPx(48px)마다 반 바퀴(½ Twist) 킥: twistVel += kickVel(0.11 rad/dt) → 게임 dt 로 decay(0.97^dt) 하며 감쇠.
+//    실측: 킥 1회(48px) ≈ 0.5바퀴(10m 0.50 · 100m 0.57) — 96px 스와이프 ≈ 1 Twist.
+//  · twistVel 은 반드시 게임 dt 로만 진행(객체 할당 0 · DOM 쓰기 0) → 리플레이 링버퍼에 그대로 기록된다.
+export const TWIST = {
+  swipeThresh: 16,       // 트위스트 스와이프로 인정하는 최소 수직 이동(px)
+  verticalRatio: 1.35,   // |ty| > 1.35·|tx| 여야 수직 우세(좌우 스와이프와 각도 히스테리시스 분리)
+  stepPx: 48,            // 수직 48px = 반 바퀴(½ Twist) 킥 1회
+  kickVel: 0.11,         // 킥 1회가 더하는 twistVel (rad / 게임 dt 단위)
+  decay: 0.97,           // 게임 dt 단위 감쇠 계수
+  maxVel: 0.55,          // 최대 twistVel (약 4.4바퀴/초 · 게임 시간)
+  residualPx: 14,        // 손을 뗄 때 남은 수직 이동이 이 이상이면 비례 킥
+  tuckKeepFrames: 12     // 누름이 이 프레임(P.tapWindow)을 넘긴 뒤의 수직 스와이프는 TUCK 자세를 유지한 채 트위스트
+};
+
+// ------------------------------------------------------------------ v4.9 물리 시그니처 3종 (이글 브레이크 · 자세 체인 · 더블 퍼펙트 런치)
+export const EAGLE = {
+  fastVel: 0.55,         // '고속 회전' 기준 각속도(|angularVel|, rad / 게임 dt)
+  spreadMin: 0.7,        // 오른쪽 스와이프 팔 벌리기(armSpread) ≥ 0.7
+  brakeRatio: 0.5,       // 급제동: 각속도가 고속 피크의 50% 이하로 떨어져야 함
+  measure: 24,           // 급제동 측정 창(게임 dt 단위)
+  recent: 24,            // 고속 회전 직후여야 인정하는 창(게임 dt 단위)
+  cleanDeg: 25,          // 깔끔한 입수: 입수각 오차 ≤ 25°
+  ddBonus: 0.2
+};
+export const POSE_CHAIN = {
+  tuckMin: 0.66,         // poseFactor ≥ 0.66 → Tuck (C)
+  straightMax: 0.30,     // poseFactor ≤ 0.30 → Straight (A) · 그 사이 Pike (B)
+  minHold: 0.12,         // 자세 전환을 '의미 있게' 인정하는 최소 유지 시간(실시간 초)
+  transitions: 2,        // 자세 전환 2회 이상 → 자세 체인 발동
+  ddBonus: 0.2
+};
+export const DOUBLE_PERFECT = { ddBonus: 0.2 };
+
+// ------------------------------------------------------------------ v4.9 ⚖️ 올림픽 5인 심판 채점 · 지정 기술 챌린지 (기본 OFF)
+//  · 심판 5명: base(0~10) + offsets → 0.5점 단위로 반올림 · 최고 1명 + 최저 1명 제외(취소선) · 남은 3명 합 × DD = 최종 총점
+//  · 지정 기술(Contract) 불일치 시 감점(judge base −missPenalty) + 감점 사유 표시
+export const OLYMPIC = {
+  defaultOn: false,
+  judgeOffsets: [-0.5, 0.0, 0.5, -0.25, 0.25],
+  judgeStep: 0.5,
+  missPenalty: 0.8,
+  judges: 5, keep: 3
+};
+export const TRICKS = {
+  tuckMin: 0.62,         // 회전각 가중 평균 poseFactor ≥ 0.62 → Tuck (C) (회전이 없으면 시간 평균)
+  straightMax: 0.33      // ≤ 0.33 → Straight (A) · 그 사이 Pike (B)
 };
 
 // ------------------------------------------------------------------ v4.0 히든 우주 모드 (카르만 라인 100km → 재진입 → 성층권 → 도심 → 0m)

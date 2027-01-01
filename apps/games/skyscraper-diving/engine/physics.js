@@ -5,10 +5,14 @@
    + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
    + v4.7: 팔 벌림 목표(armTarget) 부드러운 추종(1-exp(-k·rawDt)) · '0.1초 봐주는 룰' 세이프 윈도우(2×PERFECT 보상)
    + v4.8: 잠수 깊이(depthM) 물리 모델 · 수중 감속 하강 프로필 · 러버덕 튜브 통과 보너스 · 리플레이 재생 중 물리 정지
+   + v4.9: 트위스트(세로축 나사 회전 twist · 수직 스와이프 킥) · 기본 3자세 × 반 바퀴 회전수 기술 인식 + DD/코드
+          · 물리 시그니처 3종(이글 브레이크 · 자세 체인 · 더블 퍼펙트 런치) · 도약 방향(Forward/Back/Reverse)
+          · ⚖️ 올림픽 5인 심판 채점(기본 OFF) + 지정 기술(Contract) 챌린지
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, TWIST, OLYMPIC, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 import { updateRecords, recordsText } from './records.js';
+import { DIRS, trickReset, trickTick, trickFinish, trackerInfo, makeContract, evaluateContract, olympicScore } from './tricks.js';
 
 // ------------------------------------------------------------------ Game State (원본 + 3D 보조 필드)
 export let game = {
@@ -17,6 +21,11 @@ export let game = {
   slowMotion: SLOW.defaultOn,   // v3.1: 저속모드 기본 ON
   cameraMode: 'auto',
   spaceMode: false,             // v4.0 히든 우주 모드
+  // v4.9 도약 방향(Forward/Back/Reverse) · 올림픽 심판 모드(기본 OFF) · 지정 기술(Contract)
+  diveDir: 'F',
+  olympic: false,
+  contract: null,
+  attemptSeq: 0,
   // v4.4 제자리 점프(스프링보드 반동 타이밍) 상태
   spring: { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0, perfects: 0 },
   // v4.8 리플레이 재생 상태(재생 중에는 finished 물리·리액션을 멈추고 기록된 다이버 상태를 그린다) — replay.js 가 갱신
@@ -43,7 +52,10 @@ export let game = {
     armSpread: 0, // v4.6: 0=양팔 몸에 딱 붙인 유선형(I ×1.0) ↔ 1=양팔 수평 대자(I ×2.6) — L = I·ω
     armTarget: 0, // v4.7: 스와이프가 기록하는 목표값 (pointermove 는 이것만 쓴다 — DOM 0)
     armFollow: false, // v4.7: setArmTarget 이 켜면 physics 가 armSpread 를 부드럽게 추종
-    yaw: 0        // 수면 부상 후 카메라 정면 응시용
+    yaw: 0,       // 수면 부상 후 카메라 정면 응시용
+    // v4.9 🌪️ 트위스트(세로축 나사 회전) · 도약 방향
+    twist: 0, twistVel: 0, twistTotal: 0,
+    dirKey: 'F', diveYaw: 0
   },
 
   // 입수 결과·수면 부상 리액션 상태
@@ -120,7 +132,16 @@ export function resetGame(fullReset = true) {
   game.diver.armSpread = 0;
   game.diver.armTarget = 0; game.diver.armFollow = false;
   game.diver.yaw = 0;
+  // v4.9 트위스트·도약 방향 초기화 (대기 중에도 Back 이면 몸을 돌려 세운다)
+  game.diver.twist = 0; game.diver.twistVel = 0; game.diver.twistTotal = 0;
+  const dirNow = DIRS[game.diveDir] || DIRS.F;
+  game.diver.dirKey = dirNow.key; game.diver.diveYaw = dirNow.facing;
   game.diveClock = 0;
+  // v4.9 ⚖️ 올림픽 심판 모드: 매 라운드 지정 기술(Contract) 생성 / OFF 면 null
+  if (game.olympic) {
+    game.attemptSeq = (game.attemptSeq || 0) + 1;
+    game.contract = makeContract({ heightM: heightMeters, spaceMode: !!game.spaceMode, attempt: game.attemptSeq });
+  } else game.contract = null;
   // v4.4 제자리 점프 상태 초기화
   Object.assign(game.spring, { active: false, skipped: false, stage: 0, t: 0, needle: 0, roundTrip: 1, guardBlocked: 0, grades: [], bonus: 0, grade: 'miss', launched: false, done: false, dip: 0, kick: 0, lastGrade: null, lastGradeLife: 0, lastBonus: 0, ringShown: 0, perfects: 0 });
   // v4.8 잠수 깊이 프로필 초기화
@@ -255,11 +276,18 @@ function beginLaunch(bonus, grade, skipped) {
   const checked = Array.from(UI.inpSpinDir).find(r => r.checked);
   if (checked) spinDir = parseInt(checked.value, 10);
 
+  // v4.9 도약 방향: Back 은 몸을 등지고(yaw π) · Back/Reverse 는 회전 방향 반전 · 초기 기울임도 반대로
+  const D = DIRS[game.diveDir] || DIRS.F;
+  const dirSpin = D.spinFlip ? -spinDir : spinDir;
   let initialSpinForce = rotSkill * 0.4;
-  game.diver.angularMom = P.moiLayout * (initialSpinForce * spinDir);
-  game.diver.angle = -Math.PI / 8 * game.diver.direction;
-  game.diver.spinDir = spinDir; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0;
+  game.diver.angularMom = P.moiLayout * (initialSpinForce * dirSpin);
+  game.diver.angle = D.lean * Math.PI / 8 * game.diver.direction;
+  game.diver.spinDir = dirSpin; game.diver.holdT = 0; game.diver.wasTouch = false; game.diver.tapPulse = 0; game.diver.taps = 0;
   game.diver.armSpread = 0; game.diver.armTarget = 0; game.diver.armFollow = false;
+  game.diver.dirKey = D.key; game.diver.diveYaw = D.facing;
+  game.diver.twist = 0; game.diver.twistVel = 0; game.diver.twistTotal = 0;
+  // v4.9 기술 트래커(자세 체인·이글 브레이크·자세 평균) 초기화
+  trickReset();
 
   if (HOOKS.audioDiveStart) HOOKS.audioDiveStart();
   if (HOOKS.audioSpringLaunch) { try { HOOKS.audioSpringLaunch(grade, bonus); } catch (e) {} }
@@ -417,6 +445,14 @@ export function update(rawDt) {
     game.diver.spinTotal = (game.diver.spinTotal || 0) + Math.abs(game.diver.angularVel * dt);
     game.space.spins = game.diver.spinTotal / (Math.PI * 2);
 
+    // ---- v4.9 🌪️ 트위스트(세로축 나사 회전): 수직 스와이프 킥(twistVel)이 게임 dt 로 감쇠하며 twist 를 쌓는다
+    //      (객체 할당 0 · DOM 0 · 반드시 게임 dt 로만 진행 → 리플레이 링버퍼에 그대로 기록)
+    dv.twistVel = clamp((dv.twistVel || 0) * Math.pow(TWIST.decay, dt), -TWIST.maxVel, TWIST.maxVel);
+    if (Math.abs(dv.twistVel) < 0.0005) dv.twistVel = 0;
+    if (dv.twistVel) { dv.twist = (dv.twist || 0) + dv.twistVel * dt; dv.twistTotal = (dv.twistTotal || 0) + Math.abs(dv.twistVel * dt); }
+    // ---- v4.9 기술 트래커: 자세 체인 전환·이글 브레이크 급제동 추적
+    trickTick(rawS, dt, game, game.diveClock);
+
     if (game.trail.length === 0 || Math.hypot(game.diver.x - game.trail[game.trail.length - 1].x, game.diver.y - game.trail[game.trail.length - 1].y) > 30) {
       game.trail.push({ x: game.diver.x, y: game.diver.y });
     }
@@ -498,7 +534,7 @@ export function update(rawDt) {
 }
 
 // HUD 깊이 표시 캐시 (같은 글자 반복 DOM 쓰기 방지)
-const HUD_D = { depthShown: false, depthTxt: '' };
+const HUD_D = { depthShown: false, depthTxt: '', twistShown: false, twistTxt: '' };
 
 // 입수 스플래시 등급 (사운드 4단계와 동일 기준)
 export function splashTier(rawScore, deg) {
@@ -640,6 +676,17 @@ export function handleEntry() {
   }
   const rawScore = E.headFirst ? E.headScore : 0;   // happy/ok/hurt 문턱은 머리부터 입수 점수 기준
   const score = E.score;
+
+  // v4.9 기술 판정: 기본 3자세 × 반 바퀴 회전수 · 트위스트 · 물리 시그니처 3종 · DD/코드
+  const trick = trickFinish(game, E);
+  // v4.9 ⚖️ 올림픽 심판 모드(기본 OFF): 지정 기술 판정 + 5인 심판 × DD
+  let olympicRes = null;
+  if (game.olympic && game.contract) {
+    const mission = evaluateContract(game.contract, trick.performed);
+    const judgeBase = clamp(E.score - (mission.success ? 0 : OLYMPIC.missPenalty), 0, 10);
+    const J = olympicScore(judgeBase, trick.dd);
+    olympicRes = Object.assign({ active: true, contract: game.contract, mission, entryScore: +E.score.toFixed(2), judgeBase: +judgeBase.toFixed(2), ddFinal: trick.dd, penalty: mission.success ? 0 : OLYMPIC.missPenalty }, J);
+  }
   const isRipEntry = E.headFirst && rawScore > 8.5;
 
   // v4.8 잠수 깊이(depthM): 입수각·입수 속도·포즈 → 최대 잠수 깊이 + 수중 감속 하강 프로필(game.under)
@@ -709,7 +756,10 @@ export function handleEntry() {
     // v4.8 잠수 깊이 + 러버덕 튜브
     depthM: +depthM.toFixed(2), entryVy: +entryVy.toFixed(2),
     duckPassed, duckBonus, duckDist: duckPass ? +duckPass.dist.toFixed(2) : null,
-    duckX: duckPass ? +duckPass.x.toFixed(2) : null, duckZ: duckPass ? +duckPass.z.toFixed(2) : null
+    duckX: duckPass ? +duckPass.x.toFixed(2) : null, duckZ: duckPass ? +duckPass.z.toFixed(2) : null,
+    // v4.9 기술 인식 · 시그니처 · 올림픽 심판
+    trick: trick.performed, signatures: trick.signatures, ddBase: trick.ddBase, ddBonus: trick.ddBonus, dd: trick.dd,
+    olympic: olympicRes
   };
   const entryRef = game.entry;
   if (W3D.ok && HOOKS.setDiverMood) HOOKS.setDiverMood(mood, E.flopType, charred);
@@ -735,7 +785,10 @@ export function handleEntry() {
   game.resultTimer = setTimeout(() => {
     if (game.state !== 'finished' || game.entry !== entryRef) return;
     // v4.8: 러버덕 통과 보너스(+1.0점)는 점수에 가산되어 표시된다
-    UI.scoreText.innerText = (score + duckBonus).toFixed(1);
+    // v4.9: 올림픽 심판 모드 ON 이면 큰 점수는 최종 올림픽 총점(3심판 합 × DD) — OFF(기본)는 기존 그대로
+    const oly = entryRef.olympic;
+    UI.scoreText.innerText = oly ? oly.total.toFixed(2) : (score + duckBonus).toFixed(1);
+    if (UI.scoreText) UI.scoreText.classList.toggle('olympic', !!oly);
     UI.scoreComment.innerText = comment;
     UI.scoreComment.className = isRipEntry ? "rip" : "";
     UI.scoreComment.classList.toggle('rip', isRipEntry);
@@ -762,6 +815,32 @@ export function handleEntry() {
     if (UI.resGrace) {
       UI.resGrace.classList.toggle('hidden', !entryRef.graceSaved);
       UI.resGrace.innerText = entryRef.graceSaved ? ('✨ 0.1초 세이프 발동! (' + entryRef.graceRawDeg + '° → ' + entryRef.graceSavedDeg + '°)') : '';
+    }
+    // v4.9 수행 기술명(예: 2½ Tuck) + 기술 코드 + 난이도 계수(DD) + 물리 시그니처 배지
+    const tk = entryRef.trick;
+    if (UI.resTrickCode) UI.resTrickCode.innerText = tk.code;
+    if (UI.resTrickName) UI.resTrickName.innerText = tk.name;
+    if (UI.resTrickDd) UI.resTrickDd.innerText = entryRef.ddBonus > 0 ? ('DD ' + entryRef.ddBase.toFixed(1) + ' +' + entryRef.ddBonus.toFixed(1) + ' = ' + entryRef.dd.toFixed(1)) : ('DD ' + entryRef.dd.toFixed(1));
+    if (UI.resTricks) {
+      const sg = entryRef.signatures || {};
+      const chips = [];
+      if (sg.eagle && sg.eagle.on) chips.push('🦅 이글 브레이크 +' + sg.eagle.bonus.toFixed(1));
+      if (sg.poseChain && sg.poseChain.on) chips.push('🔄 자세 체인 ×' + sg.poseChain.transitions + ' +' + sg.poseChain.bonus.toFixed(1));
+      if (sg.doublePerfect && sg.doublePerfect.on) chips.push('✨ 더블 퍼펙트 런치 +' + sg.doublePerfect.bonus.toFixed(1));
+      UI.resTricks.innerHTML = chips.map(t => '<span class="rt-chip">' + t + '</span>').join('');
+      UI.resTricks.classList.toggle('hidden', chips.length === 0);
+    }
+    // v4.9 ⚖️ 올림픽 5인 심판 점수판 (ON 일 때만)
+    if (UI.resOlympic) {
+      UI.resOlympic.classList.toggle('hidden', !oly);
+      if (oly) {
+        if (UI.roJudges) UI.roJudges.innerHTML = oly.judges.map((v, i) => '<span class="ro-judge' + (i === oly.highIdx || i === oly.lowIdx ? ' drop' : '') + '" data-j="' + (i + 1) + '" title="' + (i === oly.highIdx ? '최고점 제외' : (i === oly.lowIdx ? '최저점 제외' : '유효 점수')) + '">' + v.toFixed(1) + '</span>').join('');
+        const kept = oly.judges.filter((v, i) => i !== oly.highIdx && i !== oly.lowIdx);
+        if (UI.roCalc) UI.roCalc.innerText = '입수 ' + oly.entryScore.toFixed(1) + '점 · (' + kept.map(v => v.toFixed(1)).join(' + ') + ') × DD ' + oly.dd.toFixed(1) + ' =';
+        if (UI.roTotal) UI.roTotal.innerText = oly.total.toFixed(2);
+        if (UI.roMission) { UI.roMission.innerText = oly.mission.reasonText; UI.roMission.className = 'ro-mission ' + (oly.mission.success ? 'ok' : 'miss'); }
+      }
+      if (UI.resKicker) UI.resKicker.innerText = oly ? 'OLYMPIC TOTAL · ⚖️' : 'DIVE RESULT';
     }
 
     UI.scorePanel.classList.remove('hidden');
@@ -858,6 +937,16 @@ export function updateParticles(dt) {
 }
 
 export function updateHUDText() {
+  // v4.9 실시간 트위스트 표시 (낙하 중 반 바퀴 단위가 바뀔 때만 DOM 쓰기)
+  if (UI.hudTwistRow && UI.hudTwist) {
+    const ht = Math.round((game.diver.twistTotal || 0) / Math.PI);
+    const showT = game.state === 'diving' && ht >= 1;
+    if (showT !== HUD_D.twistShown) { UI.hudTwistRow.classList.toggle('hidden', !showT); HUD_D.twistShown = showT; }
+    if (showT) {
+      const txt = (ht % 2 === 0) ? String(ht / 2) : ((Math.floor(ht / 2) || '') + '½');
+      if (txt !== HUD_D.twistTxt) { UI.hudTwist.innerText = txt; HUD_D.twistTxt = txt; }
+    }
+  }
   // v4.8 실시간 잠수 깊이 표시 (수중 하강·부상 중에만 — 예: '깊이 3.4m') · 값이 바뀔 때만 DOM 쓰기
   if (UI.hudDepth && UI.hudDepthRow) {
     const curD = (game.diver.y - game.waterLevel) / P.meterScale;
@@ -950,3 +1039,48 @@ export function startSurfacing() {
   if (HOOKS.audioUnderwater) HOOKS.audioUnderwater(false);
   if (HOOKS.audioSurface) HOOKS.audioSurface();
 }
+
+// ------------------------------------------------------------------ v4.9 🌪️ 트위스트 · 기술 · 올림픽 검증 핸들
+export function addTwistKick(units) {
+  if (game.state !== 'diving') return 0;
+  const dv = game.diver;
+  const u = +units || 0;
+  dv.twistVel = clamp((dv.twistVel || 0) + u * TWIST.kickVel, -TWIST.maxVel, TWIST.maxVel);
+  return +dv.twistVel.toFixed(4);
+}
+export function setTwistVel(v) { const dv = game.diver; dv.twistVel = clamp(+v || 0, -TWIST.maxVel, TWIST.maxVel); return +dv.twistVel.toFixed(4); }
+export function twistInfo() {
+  const dv = game.diver;
+  const total = dv.twistTotal || 0;
+  return {
+    angle: +(dv.twist || 0).toFixed(4), rev: +((dv.twist || 0) / (Math.PI * 2)).toFixed(3), totalRev: +(total / (Math.PI * 2)).toFixed(3),
+    halfTwists: Math.round(total / Math.PI), vel: +(dv.twistVel || 0).toFixed(4), maxVel: TWIST.maxVel, decay: TWIST.decay, stepPx: TWIST.stepPx, kickVel: TWIST.kickVel
+  };
+}
+export function trickInfo() {
+  const e = game.entry;
+  if (game.state === 'finished' && e && e.trick) {
+    return { live: false, performed: e.trick, signatures: e.signatures, ddBase: e.ddBase, ddBonus: e.ddBonus, dd: e.dd, tracker: trackerInfo() };
+  }
+  const dv = game.diver;
+  return {
+    live: true, halfSomers: Math.round((dv.spinTotal || 0) / Math.PI), halfTwists: Math.round((dv.twistTotal || 0) / Math.PI),
+    spinTotal: +(dv.spinTotal || 0).toFixed(3), tracker: trackerInfo()
+  };
+}
+export function contractInfo() {
+  const e = game.entry;
+  return {
+    active: !!game.olympic, olympic: !!game.olympic, selectedDir: game.diveDir || 'F',
+    contract: game.contract || null,
+    evaluated: e && e.olympic ? { mission: e.olympic.mission, olympic: e.olympic } : null
+  };
+}
+export function setDiveDirPhysics(k) {
+  const D = DIRS[k] ? k : 'F';
+  game.diveDir = D;
+  if (game.state === 'ready') { game.diver.dirKey = D; game.diver.diveYaw = DIRS[D].facing; }
+  return D;
+}
+export function setOlympicPhysics(on) { game.olympic = !!on; return game.olympic; }
+

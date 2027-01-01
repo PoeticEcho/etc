@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
+  <!-- v4.9 — 기본 3자세×회전수(반 바퀴 .5) 기술 인식 + 난이도 계수(DD)/올림픽 코드 · 물리 시그니처 3종(🦅 이글 브레이크·🔄 자세 체인·✨ 더블 퍼펙트 런치) · 🌪️ 트위스트(세로축 나사 회전·수직 스와이프·리플레이 재연) · 도약 방향(Forward 100/Back 200/Reverse 300) · ⚖️ 올림픽 5인 심판+지정 기술 챌린지(기본 OFF·설정 ON) -->
   <!-- v4.8 — 올림픽 피니시 리플레이(낙하 링버퍼 → 수면 옆 중계 카메라 0.35× 자동 루프 · REPLAY·0.35× 배지 + 일시정지/종료) · 잠수 깊이 Depth m 물리 모델(입수각·속도·포즈 → depthM · 수중 감속 하강 · 기포 · 실시간 깊이 표시 · 결과 카드 '잠수 깊이') · 물 위 3D 러버덕 튜브(+DUCK! 보너스 +1.0점 · 허리에 끼고 함께 잠수/부상) -->
   <!-- v4.7 — 좌우 스와이프 최적화(pointermove 목표만 기록·DOM 0 · rAF 게이지 임계값 0.005 + transform GPU 합성 · physics 1-exp(-k·dt) 부드러운 추종 · 리본 링버퍼 재사용 GC 0 · wrapper touch-action:none) · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우(✨ 0.1초 세이프 ON/발동 배지) -->
   <!-- v4.6 — 제자리 점프 터치 버그 수정(Pointer Events 단일 경로·화면 어디를 탭해도 판정·220ms 입력 가드) · 펌프당 최대 10회 왕복(11.5초) · 좌우 스와이프로 팔 벌리기/모으기(관성모멘트 I ×1.0→×2.6 · L = I·ω) + 팔 미니 바 -->
@@ -117,6 +118,8 @@
     #hud-alt{font-weight:900; color:#facc15; font-size:16px;}
     #hud-spd{font-weight:900; color:#60a5fa;}
     #hud-rot{font-weight:900; color:#fff;}
+    #hud-twist{font-weight:900; color:#f0abfc;}
+    #hud-twist-row span:first-child{color:#e879f9;}
     #depth-gauge-container{margin-top:6px; width:100%; height:6px; background:#334155; border-radius:999px; overflow:hidden;}
     #depth-gauge{height:100%; width:0%; background:linear-gradient(90deg,#38bdf8,#3b82f6); border-radius:999px; transition:width .075s linear;}
 
@@ -318,6 +321,38 @@
     #hud-depth-row span:first-child{color:#7dd3fc;}
     #hud-depth{font-weight:900; color:#7dd3fc;}
 
+    /* ---------- v4.9 결과 카드: 수행 기술(코드·기술명·DD) · 시그니처 배지 · 올림픽 5인 심판 점수판 ---------- */
+    .res-trick{display:flex; align-items:center; gap:6px; margin-top:6px; padding:4px 8px; border-radius:9px; background:linear-gradient(90deg,#eff6ff,#f5f9ff); border:1px solid #bfdbfe; min-width:0;}
+    .rt-code{flex:0 0 auto; font-family:ui-monospace,monospace; font-size:11px; font-weight:900; color:#1e3a8a; background:#dbeafe; border-radius:6px; padding:1px 5px; letter-spacing:.02em;}
+    .rt-name{flex:1 1 auto; min-width:0; font-size:12.5px; font-weight:900; color:#1e3a8a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+    .rt-dd{flex:0 0 auto; font-size:11px; font-weight:900; color:#92400e; background:#fef3c7; border:1px solid #fcd34d; border-radius:999px; padding:1px 7px 0; white-space:nowrap;}
+    .res-tricks{display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;}
+    .rt-chip{font-size:10.5px; font-weight:900; color:#3b0764; background:linear-gradient(180deg,#f5d0fe,#e9d5ff); border:1px solid #d8b4fe; border-radius:999px; padding:2px 8px 1px; white-space:nowrap;}
+    #scoreText.olympic{font-size:34px; letter-spacing:-.5px;}
+    .res-olympic{margin-top:6px; padding:5px 7px 6px; border-radius:10px; background:linear-gradient(180deg,#fffbeb,#fef3c7); border:1px solid #fbbf24;}
+    .ro-judges{display:flex; justify-content:space-between; gap:4px;}
+    .ro-judge{flex:1 1 0; text-align:center; font-family:ui-monospace,monospace; font-size:12px; font-weight:900; color:#1e3a8a; background:#fff; border:1px solid #93c5fd; border-radius:7px; padding:2px 0 1px; line-height:1.15;}
+    .ro-judge.drop{color:#b91c1c; background:#fee2e2; border-color:#fca5a5; text-decoration:line-through; text-decoration-thickness:2px; opacity:.82;}
+    .ro-calc{display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-top:4px; font-size:10.5px; font-weight:800; color:#78350f; white-space:nowrap; overflow:hidden;}
+    .ro-calc span{overflow:hidden; text-overflow:ellipsis; min-width:0;}
+    #roTotal{flex:0 0 auto; font-family:'Jua','Noto Sans KR',sans-serif; font-size:19px; line-height:1; font-weight:900; color:#b45309;}
+    .ro-mission{margin-top:4px; padding:2px 6px 1px; border-radius:7px; font-size:10.5px; font-weight:900; line-height:1.28; white-space:normal; word-break:keep-all; overflow:hidden;}
+    .ro-mission.ok{background:#dcfce7; color:#15803d; border:1px solid #86efac;}
+    .ro-mission.miss{background:#ffedd5; color:#9a3412; border:1px solid #fdba74;}
+
+    /* ---------- v4.9 도약 방향 3칩 · 올림픽 심판 모드 토글 · 지정 기술(Contract) 칩 ---------- */
+    .radio-group.three{grid-template-columns:repeat(3,minmax(0,1fr));}
+    .radio-group.three label{padding:7px 0; font-size:11.5px; white-space:nowrap;}
+    .gfx-auto-row.oly-row{margin-top:5px; border-color:rgba(251,191,36,.45); background:rgba(120,84,20,.22);}
+    .gfx-auto-row.oly-row.on{border-color:#fde68a; background:linear-gradient(180deg,rgba(180,120,20,.55),rgba(120,72,10,.5));}
+    .gfx-auto-row.oly-row.on .gfx-sw{background:linear-gradient(180deg,#fde68a,#f59e0b); border-color:#fff7cf;}
+    .contract-chip{position:absolute; left:50%; top:12px; transform:translateX(-50%); z-index:14; display:flex; align-items:center; gap:6px; max-width:calc(100% - 24px); height:30px; padding:0 11px 1px 9px; border-radius:999px; white-space:nowrap;
+      background:linear-gradient(180deg,rgba(60,40,8,.93),rgba(36,22,4,.94)); border:1.5px solid #fbbf24; color:#fef3c7; box-shadow:0 4px 14px rgba(0,0,0,.4), 0 0 12px rgba(251,191,36,.32); pointer-events:none; -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);}
+    .contract-chip.warn{border-color:#fb923c; box-shadow:0 4px 14px rgba(0,0,0,.4), 0 0 12px rgba(251,146,60,.5);}
+    .contract-chip .cc-k{font-size:10.5px; font-weight:900; color:#fde68a; letter-spacing:.02em; flex:0 0 auto;}
+    .contract-chip .cc-v{font-size:12.5px; font-weight:900; color:#fff; overflow:hidden; text-overflow:ellipsis;}
+    .contract-chip .cc-dd{flex:0 0 auto; font-size:10px; font-weight:900; color:#422006; background:linear-gradient(180deg,#fde68a,#fbbf24); border-radius:999px; padding:2px 7px 1px;}
+
     /* ---------- 결과 패널 (v2.2: 하단 컴팩트 카드 — HUD·얼굴 비겹침) ---------- */
     #scorePanel{position:absolute; left:50%; bottom:10px; transform:translateX(-50%); z-index:30; width:min(94%, 470px); padding:9px 11px 9px; border-radius:18px; text-align:left; color:#1e293b;
       background:rgba(255,255,255,.95); border:3px solid #3b82f6; box-shadow:0 14px 36px rgba(0,0,0,.45);}
@@ -497,6 +532,15 @@
       .res-coach-row{font-size:10px; padding:3px 6px; margin-top:4px; gap:4px;}
       .rc-spring{font-size:8.5px; padding:1px 5px 0;}
       .res-grace{font-size:9.5px; padding:2px 6px 1px; margin-top:4px;}
+      .res-trick{margin-top:4px; padding:3px 6px; gap:4px;}
+      .rt-code{font-size:9.5px; padding:1px 4px;} .rt-name{font-size:10.5px;} .rt-dd{font-size:9px; padding:1px 5px 0;}
+      .rt-chip{font-size:9px; padding:1px 6px 0;}
+      #scoreText.olympic{font-size:27px;}
+      .res-olympic{margin-top:4px; padding:4px 5px 5px;} .ro-judge{font-size:10px;} .ro-calc{font-size:9px;} #roTotal{font-size:15px;} .ro-mission{font-size:9px; margin-top:3px;}
+      .contract-chip{left:auto; right:8px; top:72px; transform:none; height:25px; padding:0 8px 1px 7px; gap:4px; max-width:calc(100% - 16px);}
+      .contract-chip .cc-k{font-size:8.5px;} .contract-chip .cc-v{font-size:10.5px;} .contract-chip .cc-dd{font-size:8.5px; padding:1px 5px 0;}
+      .radio-group.three label{padding:5px 0; font-size:10px;}
+      .gfx-auto-row.oly-row{margin-top:4px;}
       .grace-toast{top:20%; font-size:14px; padding:4px 10px 3px;}
       .replay-bar{height:28px; top:8px; left:8px; transform:none; gap:4px; padding:0 4px 0 7px;}
       .rp-stop-pre{display:none;}
@@ -566,6 +610,12 @@
       <button id="btnGfx" class="gfx-open-pill" type="button" aria-label="그래픽 효과 설정" aria-haspopup="dialog" aria-expanded="false"><span class="gi">✨</span><span>그래픽</span></button>
       <!-- v4.4 시간대 스위치 (낮 → 노을 → 야경 원탭 순환) -->
       <button id="btn-tod" class="tod-chip" type="button" data-tod="day" aria-label="시간대 변경 (현재 낮)"><span id="tod-ic">☀️</span><span id="tod-text">낮</span></button>
+      <!-- v4.9 ⚖️ 올림픽 심판 모드 지정 기술(Contract) 칩 (ON + 대기/도약/낙하 중에만 표시) -->
+      <div id="contractChip" class="contract-chip hidden" aria-live="polite" aria-hidden="true">
+        <span class="cc-k">⚖️ 지정 기술</span>
+        <b id="contractTxt" class="cc-v">Forward 2½ Tuck</b>
+        <span id="contractDd" class="cc-dd">DD 2.2</span>
+      </div>
 
       <!-- HUD -->
       <div id="hud" class="hidden">
@@ -573,6 +623,7 @@
           <div class="hud-row"><span>ALTITUDE</span> <span id="hud-alt">850m</span></div>
           <div class="hud-row"><span>SPEED</span> <span id="hud-spd">0.0 km/h</span></div>
           <div class="hud-row"><span>POSE</span> <span id="hud-rot">LAYOUT</span></div>
+          <div class="hud-row hidden" id="hud-twist-row"><span>TWIST</span> <span id="hud-twist">0</span></div>
           <div class="hud-row hidden" id="hud-depth-row"><span>깊이</span> <span id="hud-depth">0.0m</span></div>
           <div class="hud-row" id="hud-rings-row"><span>RINGS</span> <span id="hud-rings">0/0</span></div>
           <div id="depth-gauge-container" class="hidden"><div id="depth-gauge"></div></div>
@@ -590,7 +641,7 @@
 
       <!-- 액션 버튼 (꾹 눌러서 회전) -->
       <div id="action-btn-area" class="hidden">
-        <div class="tuck-pill">꾹 눌러 회전 · 떼면 감속 · 탭탭 각도 맞추기<span class="tp-sub">↔ 좌우 스와이프: 오른쪽 = 팔 벌리기(느려짐) · 왼쪽 = 모으기(빠름)</span></div>
+        <div class="tuck-pill">꾹 눌러 회전 · 떼면 감속 · 탭탭 각도 맞추기<span class="tp-sub">↔ 좌우: 팔 벌리기/모으기 · ↕ 위아래: 🌪️ 트위스트(나사 회전)</span></div>
       </div>
 
       <!-- v4.4 제자리 점프(스프링보드 반동) 타이밍 UI (v4.6: 펌프당 최대 10회 왕복) -->
@@ -650,11 +701,24 @@
         <div class="res-top">
           <div class="res-score"><span id="scoreText">10.0</span><span class="res-pt">점</span></div>
           <div class="res-mid">
-            <div class="res-kicker">DIVE RESULT</div>
+            <div id="resKicker" class="res-kicker">DIVE RESULT</div>
             <div id="scoreComment">Legendary Dive!</div>
             <div id="scoreReact" class="res-react">깔끔한 입수! 😄</div>
           </div>
           <div id="resBadge" class="res-badge">😄</div>
+        </div>
+        <!-- v4.9 수행 기술(기술 코드 · 기술명 · 난이도 계수 DD) + 물리 시그니처 배지 -->
+        <div id="resTrick" class="res-trick">
+          <span id="resTrickCode" class="rt-code">105C</span>
+          <span id="resTrickName" class="rt-name">Forward 2½ Tuck</span>
+          <span id="resTrickDd" class="rt-dd">DD 2.2</span>
+        </div>
+        <div id="resTricks" class="res-tricks hidden"></div>
+        <!-- v4.9 ⚖️ 올림픽 5인 심판 점수판 (올림픽 심판 모드 ON 일 때만 — 최고/최저 취소선 제외 × DD) -->
+        <div id="resOlympic" class="res-olympic hidden">
+          <div id="roJudges" class="ro-judges"></div>
+          <div class="ro-calc"><span id="roCalc"></span><b id="roTotal">0.00</b></div>
+          <div id="roMission" class="ro-mission ok"></div>
         </div>
         <div id="resCoachRow" class="res-coach-row"><span class="rc-ic">💡</span><span id="resCoach" class="rc-txt"></span><span id="resSpring" class="rc-spring hidden"></span></div>
         <div id="resGrace" class="res-grace hidden">✨ 0.1초 세이프 발동! (0° → 0°)</div>
@@ -698,6 +762,12 @@
         <button type="button" id="gfxAutoToggle" class="gfx-auto-row on" role="switch" aria-checked="true">
           <span class="gfx-auto-lbl"><span class="ga-ic">🪄</span> 자동 품질 조절</span>
           <span class="ga-sub">프레임이 떨어지면 무거운 효과부터 자동 OFF</span>
+          <span class="gfx-sw"><i></i></span>
+        </button>
+        <!-- v4.9 ⚖️ 올림픽 심판 모드 (기본 OFF · 지정 기술 챌린지 + 5인 심판 × DD 채점) -->
+        <button type="button" id="olympicToggle" class="gfx-auto-row oly-row" role="switch" aria-checked="false">
+          <span class="gfx-auto-lbl"><span class="ga-ic">⚖️</span> 올림픽 심판 모드</span>
+          <span class="ga-sub">지정 기술 챌린지 · 5인 심판(최고/최저 제외) × DD</span>
           <span class="gfx-sw"><i></i></span>
         </button>
       </div>
@@ -768,10 +838,27 @@
           </div>
         </div>
 
+        <!-- 6. v4.9 도약 방향 (Forward 100 · Back 200 · Reverse 300) -->
+        <div class="ctrl">
+          <label class="ctrl-lbl"><span>🧭</span> 도약 방향</label>
+          <div class="radio-group three" role="radiogroup" aria-label="도약 방향">
+            <input type="radio" name="diveDir" id="dir-fwd" value="F" checked>
+            <label for="dir-fwd" title="Forward 100 — 앞으로 도약 (기본)">앞 100</label>
+            <input type="radio" name="diveDir" id="dir-back" value="B">
+            <label for="dir-back" title="Back 200 — 뒤로 도약 (등지고 반대 회전 · DD +0.2)">뒤 200</label>
+            <input type="radio" name="diveDir" id="dir-rev" value="R">
+            <label for="dir-rev" title="Reverse 300 — 리버스 (반대 회전 · DD +0.3)">리버스 300</label>
+          </div>
+        </div>
+
         <div class="tip">
           <strong>💡 플레이 팁</strong>
           꾹 누르면 웅크려 빠르게 회전하고, 떼면 관성으로 서서히 감속합니다. 짧게 탭탭 두드리면 입수 각도를 미세하게 맞출 수 있어요!<br>
           🎯 <b>입수각 오차 0° = 머리부터 수직(아래) 입수</b> · 180° = 발부터 · 90° = 수평(배치기/등치기)<br>
+          🌀 <b>기술 인식</b>: 홀드(Tuck·C) / 짧게 톡톡(Pike·B) / 놓기(Straight·A) × 반 바퀴 회전수로 <b>2½ Tuck</b> 같은 기술명과 난이도 계수(DD)를 채점해요<br>
+          🌪️ <b>트위스트</b>: 낙하 중 <b>위/아래 스와이프</b>(수직) 48px마다 ½ 나사 회전 — 좌우 스와이프(팔)와 겹치지 않아요. 꾹 누른 채 세로로 쓸면 Tuck 자세 유지<br>
+          🦅 <b>이글 브레이크</b>: 고속 회전 중 오른쪽 스와이프로 팔을 벌려 급제동 후 25° 이내 깔끔 입수 · 🔄 <b>자세 체인</b>: Tuck/Pike/Straight 2회 이상 전환<br>
+          🧭 <b>도약 방향</b>: 앞 100 / 뒤 200 / 리버스 300 — DD 와 올림픽 기술 코드(예: 105C·205C)가 달라져요 · ⚖️ <b>올림픽 심판 모드</b>는 ✨ 그래픽 패널에서 ON (기본 OFF)<br>
           🏄 <b>제자리 점프</b>: DIVE! 후 바늘이 골드 존을 지날 때 화면(어디든·DIVE 버튼도)을 탭! 펌프마다 최대 10회 왕복, 2회 PERFECT면 도약 높이 +35% · ✨ <b>2×PERFECT: 입수 직전 0.1초 세이프</b><br>
           🙌 <b>팔 벌리기</b>: 낙하 중 좌우 스와이프 — 오른쪽으로 쓸면 팔을 벌려 회전 감속(I ×2.6), 왼쪽으로 쓰면 몸에 붙여 가속 (각운동량 보존 L = I·ω)<br>
           🌙 <b>낮/노을/야경</b>: 우상단 시간대 칩으로 밤 도시·랜드마크 야간 조명을 켜 보세요<br>

@@ -620,16 +620,29 @@ export function updateDiver3(rawDt) {
   const dx = pxToWX(game.diver.x), dy = diverVisY();
   S.lastDiverX = dx; S.lastDiverY = dy;
   D.root.position.set(dx, dy, 0);
-  D.root.rotation.z = -game.diver.angle;
   // 수면 부상 후에는 카메라(정면) 쪽으로 몸을 돌려 표정을 보여준다
-  let yawT = 0;
+  // v4.9: 도약 방향이 Back 이면 낙하 중 몸을 수면 쪽에 등지고(diveYaw = π) 돈다
+  let yawT = game.diver.diveYaw || 0;
   if (game.state === 'finished' && game.surfacing && camera && !(game.replay && game.replay.active)) {
     const ddx = camera.position.x - D.root.position.x, ddz = camera.position.z - D.root.position.z;
     yawT = Math.atan2(-ddz, ddx);
   }
   const yk = 1 - Math.exp(-5.5 * (rawDt || 0.016));
   game.diver.yaw = game.diver.yaw == null ? yawT : lerp(game.diver.yaw, yawT, yk);
-  D.root.rotation.y = game.diver.yaw || 0;
+  // v4.9: 가로축 공중제비(Z) + 🌪️ 세로축 트위스트(몸통 로컬 Y) — 쿼터니언 합성 Rz(-angle) · Ry(yaw + twist)
+  //      twist = 0 이면 기존 회전과 완전히 동일하다.
+  const twist = game.diver.twist || 0;
+  if (window.THREE && THREE.Quaternion) {
+    if (!_QZ) { _QZ = new THREE.Quaternion(); _QT = new THREE.Quaternion(); _AXZ = new THREE.Vector3(0, 0, 1); _AXY = new THREE.Vector3(0, 1, 0); }
+    _QZ.setFromAxisAngle(_AXZ, -game.diver.angle);
+    _QT.setFromAxisAngle(_AXY, (game.diver.yaw || 0) + twist);
+    D.root.quaternion.copy(_QZ).multiply(_QT);
+  } else {
+    D.root.rotation.z = -game.diver.angle;
+    D.root.rotation.y = (game.diver.yaw || 0) + twist;
+  }
   poseDiver(rawDt);
   updateDiverWet(rawDt || 0.016);
 }
+// v4.9 트위스트 렌더링용 재사용 쿼터니언(매 프레임 객체 할당 0)
+let _QZ = null, _QT = null, _AXZ = null, _AXY = null;
