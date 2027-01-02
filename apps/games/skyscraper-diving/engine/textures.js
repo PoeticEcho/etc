@@ -190,25 +190,35 @@ function makeCityGround() {
   return t;
 }
 
-// ------------------------------------------------------------------ v3.0 수영장 바닥 (타일 + 레인 라인)
+// ------------------------------------------------------------------ v5.1 수영장 바닥 (깊은 네이비~다크 블루 수심 그라디언트 + 은은한 저대비 격자·레인 라인)
 function makePoolFloor() {
   const SZ = 1024;
   const cv = makeCanvas(SZ, SZ, (g, w, h) => {
     const rss = rng(6464);
-    const pal = ['#1f78c8', '#2a8ad8', '#3f9be4', '#1a6bb8', '#59a9e8'];
+    // 깊은 네이비~다크 블루 타일 — 명도 변주는 ±5% 안팎으로 낮춰 수면(하늘·반사)이 먼저 읽히게 한다
+    const pal = ['#071a38', '#081e42', '#09234a', '#061735', '#092852', '#071c3d'];
     for (let y = 0; y < h; y += 16) for (let x = 0; x < w; x += 16) {
-      g.fillStyle = pal[Math.floor(rss() * pal.length)]; g.fillRect(x + 1, y + 1, 14, 14);
+      g.fillStyle = pal[Math.floor(rss() * pal.length)]; g.fillRect(x, y, 16, 16);
+      g.fillStyle = 'rgba(120,190,255,0.05)'; g.fillRect(x + 1, y + 1, 14, 2);
     }
-    g.strokeStyle = 'rgba(225,242,255,0.55)'; g.lineWidth = 1.2;
+    // 은은한 저대비 격자(줄눈) — 타일 그리드 강도 최소
+    g.strokeStyle = 'rgba(2,10,26,0.55)'; g.lineWidth = 1.2;
     for (let i = 0; i <= w; i += 16) { g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke(); }
-    // 레인 라인 (수평 방향 — x축) 7개 라인
-    g.fillStyle = 'rgba(8,32,86,0.85)';
-    for (let i = 0; i < 7; i++) { const y = h * (0.14 + i * 0.12); g.fillRect(w * 0.04, y - 7, w * 0.92, 14); }
+    // 레인 라인 (수평 방향 — x축) 7개 라인: 저대비 시안 블루
+    g.fillStyle = 'rgba(72,176,226,0.30)';
+    for (let i = 0; i < 7; i++) { const y = h * (0.14 + i * 0.12); g.fillRect(w * 0.04, y - 4, w * 0.92, 8); }
     // 양 끝 터치 패드
-    g.fillStyle = 'rgba(240,250,255,0.85)'; g.fillRect(0, 0, 10, h); g.fillRect(w - 10, 0, 10, h);
+    g.fillStyle = 'rgba(160,220,250,0.20)'; g.fillRect(0, 0, 10, h); g.fillRect(w - 10, 0, 10, h);
     // 중앙 'DIVE' 존 표시
-    g.strokeStyle = 'rgba(255,235,120,0.75)'; g.lineWidth = 6;
+    g.strokeStyle = 'rgba(255,225,130,0.34)'; g.lineWidth = 5;
     g.strokeRect(w * 0.42, h * 0.28, w * 0.16, h * 0.44);
+    // 수심 그라디언트: 중앙(깊은 곳)은 짙은 네이비로 가라앉고 가장자리(얕은 곳)는 한 톤 밝은 블루
+    const grd = g.createRadialGradient(w / 2, h / 2, w * 0.04, w / 2, h / 2, w * 0.5);
+    grd.addColorStop(0.0, 'rgba(2,8,22,0.68)');
+    grd.addColorStop(0.55, 'rgba(3,12,30,0.40)');
+    grd.addColorStop(0.86, 'rgba(6,20,44,0.10)');
+    grd.addColorStop(1.0, 'rgba(36,120,190,0.16)');
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
   });
   const t = texFromCanvas(cv, { srgb: true });
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
@@ -530,38 +540,76 @@ export function buildTextures() {
     return t;
   })();
 
-  // 5) 수영장 타일
+  // 5) 수영장 벽 타일 — v5.1: 깊은 네이비 모자이크 + 저대비 줄눈 (수면 대비 강화)
   T.tileAlbedo = texFromCanvas(makeCanvas(256, 256, (g, w, h) => {
     const rss = rng(3311);
-    const pal = ['#2a82d8', '#4ea6ea', '#8fd3f7', '#1f63b4', '#bfe9ff', '#2f8fdc'];
+    const pal = ['#0a2550', '#0c2c5e', '#0e356c', '#082046', '#113d7a', '#0b2a5a'];
     for (let y = 0; y < h; y += 16) for (let x = 0; x < w; x += 16) {
       g.fillStyle = pal[Math.floor(rss() * pal.length)];
       g.fillRect(x + 1, y + 1, 14, 14);
-      g.fillStyle = 'rgba(255,255,255,0.10)'; g.fillRect(x + 1, y + 1, 14, 3);
+      g.fillStyle = 'rgba(120,190,255,0.07)'; g.fillRect(x + 1, y + 1, 14, 2);
     }
-    g.strokeStyle = 'rgba(225,242,255,0.85)'; g.lineWidth = 1.4;
+    g.strokeStyle = 'rgba(3,12,30,0.55)'; g.lineWidth = 1.2;
     for (let y = 0; y <= h; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
     for (let x = 0; x <= w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
   }), { srgb: true });
 
-  // 6) 광장 데크(도심 바닥) — v3.0: 수변 수영장 데크 (젖은 가장자리·배수 그레이팅)
+  // 6) 광장 데크(도심 바닥) — v5.1: 따뜻한 베이지/샌드 석재 파벌 + 배수 그레이팅 띠
   T.deckAlbedo = texFromCanvas(makeCanvas(256, 256, (g, w, h) => {
     const rss = rng(7171);
-    g.fillStyle = '#4b5a6e'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#b39b74'; g.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 64) for (let x = 0; x < w; x += 64) {
-      const v = 68 + Math.floor(rss() * 24);
-      g.fillStyle = 'rgb(' + (v - 6) + ',' + v + ',' + (v + 16) + ')';
+      const v = rss();
+      g.fillStyle = 'rgb(' + Math.round(198 + v * 26) + ',' + Math.round(175 + v * 24) + ',' + Math.round(133 + v * 22) + ')';
       g.fillRect(x + 2, y + 2, 60, 60);
-      g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(x + 2, y + 2, 60, 3);
+      g.fillStyle = 'rgba(255,248,232,0.16)'; g.fillRect(x + 2, y + 2, 60, 3);
+      g.fillStyle = 'rgba(96,76,48,0.12)'; g.fillRect(x + 2, y + 59, 60, 3);
+      for (let i = 0; i < 5; i++) { g.fillStyle = 'rgba(120,96,62,' + (0.05 + rss() * 0.06) + ')'; g.fillRect(x + 4 + rss() * 50, y + 6 + rss() * 48, 2 + rss() * 12, 1 + rss()); }
     }
-    g.strokeStyle = 'rgba(28,38,54,0.65)'; g.lineWidth = 2;
+    g.strokeStyle = 'rgba(112,88,56,0.62)'; g.lineWidth = 2;
     for (let i = 0; i <= 256; i += 64) { g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); }
     // 배수 그레이팅 띠
-    g.fillStyle = 'rgba(70,80,92,0.75)';
+    g.fillStyle = 'rgba(126,104,72,0.75)';
     for (let i = 0; i < w; i += 8) g.fillRect(i, 0, 4, 4);
-    for (let i = 0; i < 600; i++) { const v = rss() < 0.5 ? 230 : 40; g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.07)'; g.fillRect(rss() * 256, rss() * 256, 2, 2); }
+    for (let i = 0; i < 600; i++) { const v = rss() < 0.5 ? 255 : 70; g.fillStyle = 'rgba(' + v + ',' + (v - 12) + ',' + Math.max(0, v - 40) + ',0.06)'; g.fillRect(rss() * 256, rss() * 256, 2, 2); }
   }), { srgb: true });
-  T.deckAlbedo.repeat.set(1, 1);   // v3: 데크 링 반지름 30~105m에 맞춰 월드 스케일로 사용
+  T.deckAlbedo.repeat.set(1, 1);   // v5.1: 데크 링(수영장 가장자리 30.15m → 52m) 월드 스케일
+
+  // 6a) v5.1 공원 잔디 — 싱그러운 초록 잔디(명암 변주·잔디 결·은은한 깎은 줄무늬)
+  T.lawnAlbedo = texFromCanvas(makeCanvas(512, 512, (g, w, h) => {
+    const rss = rng(8383);
+    g.fillStyle = '#3a8236'; g.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 64) { g.fillStyle = (Math.floor(x / 64) % 2 === 0) ? 'rgba(190,240,130,0.08)' : 'rgba(12,54,20,0.09)'; g.fillRect(x, 0, 64, h); }
+    for (let i = 0; i < 260; i++) {
+      const x = rss() * w, y = rss() * h, r = 8 + rss() * 34, light = rss() < 0.5;
+      const grd = g.createRadialGradient(x, y, 0, x, y, r);
+      grd.addColorStop(0, light ? 'rgba(104,186,76,0.20)' : 'rgba(20,62,26,0.26)');
+      grd.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grd; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    }
+    for (let i = 0; i < 9000; i++) {
+      const x = rss() * w, y = rss() * h, l = 2 + rss() * 5;
+      g.strokeStyle = (rss() < 0.5 ? 'rgba(128,206,84,' : 'rgba(24,80,30,') + (0.16 + rss() * 0.22) + ')';
+      g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rss() - 0.5) * 2.4, y - l); g.stroke();
+    }
+    for (let i = 0; i < 26; i++) { const x = rss() * w, y = rss() * h, r = 3 + rss() * 10; g.fillStyle = 'rgba(150,136,74,' + (0.08 + rss() * 0.10) + ')'; g.beginPath(); g.ellipse(x, y, r, r * 0.7, rss() * 3, 0, TAU); g.fill(); }
+  }), { srgb: true });
+  T.lawnAlbedo.repeat.set(1, 1);
+
+  // 6b-pre) v5.1 수영장 코핑 — 밝은 따뜻한 아이보리/베이지 석재(석재 이음매·미세 결)
+  T.copingAlbedo = texFromCanvas(makeCanvas(256, 256, (g, w, h) => {
+    const rss = rng(8484);
+    g.fillStyle = '#e6d6b5'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 64) for (let x = 0; x < w; x += 64) {
+      const v = rss();
+      g.fillStyle = 'rgb(' + Math.round(224 + v * 14) + ',' + Math.round(206 + v * 12) + ',' + Math.round(172 + v * 12) + ')';
+      g.fillRect(x + 1, y + 1, 62, 62);
+      for (let i = 0; i < 4; i++) { g.fillStyle = 'rgba(176,152,112,' + (0.08 + rss() * 0.08) + ')'; g.fillRect(x + 4 + rss() * 50, y + 6 + rss() * 44, 6 + rss() * 20, 1.4); }
+    }
+    g.strokeStyle = 'rgba(150,126,88,0.55)'; g.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 64) { g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); }
+  }), { srgb: true });
+  T.copingAlbedo.repeat.set(1, 1);
 
   // 6b) v3.0 광장 포장(링 바깥 도시 연결부) — 밝은 석재 타일 + 조경 띠
   T.plazaAlbedo = texFromCanvas(makeCanvas(512, 512, (g, w, h) => {

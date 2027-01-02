@@ -30,7 +30,7 @@ const TOD_RAW = {
     starLo: 0, starHi: 1, cloudCol: 0xffffff, cloudHi: 0xffffff,
     sunSpriteCol: 0xfff0c0, sunSpriteI: 0.85, sunSpriteS: 300,
     exposure: 0.92, gradeTop: 0xfff0d0, gradeBot: 0x6fb0ff,
-    waterDeep: 0x06386a, waterShallow: 0x2aa4ea, waterPool: 0x1f9ad0, poolLight: 0, fogMul: 1.0,
+    waterDeep: 0x06495f, waterShallow: 0x5cf0d6, waterPool: 0x1ad6cf, poolLight: 0, fogMul: 1.0,
     hazeDensity: 0.00007, hazeScale: 175, hazeMul: 1.0
   },
   sunset: {
@@ -41,7 +41,7 @@ const TOD_RAW = {
     starLo: 0.10, starHi: 1, cloudCol: 0xffc0a0, cloudHi: 0xd8707a,
     sunSpriteCol: 0xffb060, sunSpriteI: 0.95, sunSpriteS: 360,
     exposure: 0.95, gradeTop: 0xffc890, gradeBot: 0x7a4a9a,
-    waterDeep: 0x241646, waterShallow: 0x9a4a5e, waterPool: 0x3f7aa8, poolLight: 0.15, fogMul: 1.12,
+    waterDeep: 0x1b3350, waterShallow: 0x86c9b4, waterPool: 0x2fa6ae, poolLight: 0.15, fogMul: 1.12,
     hazeDensity: 0.00015, hazeScale: 150, hazeMul: 1.0
   },
   night: {
@@ -52,7 +52,7 @@ const TOD_RAW = {
     starLo: 0.55, starHi: 1, cloudCol: 0x2a3558, cloudHi: 0x1c2640,
     sunSpriteCol: 0xdce8ff, sunSpriteI: 0.72, sunSpriteS: 170,
     exposure: 0.98, gradeTop: 0x2c3e86, gradeBot: 0x0a1230,
-    waterDeep: 0x02102c, waterShallow: 0x0d3a6c, waterPool: 0x1470a8, poolLight: 0.8, fogMul: 1.0,
+    waterDeep: 0x03182c, waterShallow: 0x156878, waterPool: 0x1aa8bd, poolLight: 0.8, fogMul: 1.0,
     hazeDensity: 0.00008, hazeScale: 200, hazeMul: 1.0
   }
 };
@@ -224,9 +224,12 @@ export function buildMaterials() {
   // 다이빙 보드(유리섬유)
   M.board = new THREE.MeshStandardMaterial({ color: 0x2f7df6, normalMap: T.clothNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.28, metalness: 0.12, envMapIntensity: 0.9 });
   patchStd(M.board, { rim: 0.4, rimPower: 2.2, noiseAmp: 0.28, noiseScale: 0.8, aoMode: 0, flatR: 0.78, sss: 0.22, sssColor: 0x6fb8ff }); regNormal(M.board, 0.25); regEnv(M.board, 0.9);
-  // 광장 데크 (v3: 밝은 석재 수변 데크)
-  M.deck = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.deckAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.86, metalness: 0.04, envMapIntensity: 0.10 });
-  patchStd(M.deck, { rim: 0.0, noiseAmp: 0.5, noiseScale: 0.06, aoMode: 0, flatR: 0.9 }); regNormal(M.deck, 0.4); regEnv(M.deck, 0.10);
+  // 광장 데크 (v5.1: 따뜻한 베이지/샌드 석재 수변 데크)
+  M.deck = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.deckAlbedo, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.84, metalness: 0.04, envMapIntensity: 0.12 });
+  patchStd(M.deck, { rim: 0.0, noiseAmp: 0.45, noiseScale: 0.06, aoMode: 0, flatR: 0.9 }); regNormal(M.deck, 0.4); regEnv(M.deck, 0.12);
+  // v5.1 공원 잔디 (데크 바깥 링 — 싱그러운 초록)
+  M.lawn = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.lawnAlbedo, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.05 });
+  patchStd(M.lawn, { rim: 0.0, noiseAmp: 0.42, noiseScale: 0.09, aoMode: 0, flatR: 0.95 }); regEnv(M.lawn, 0.05);
   // v3 도심 지면 (도로망·차선·공원·강)
   M.groundCity = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.cityGround, normalMap: T.concreteNormal, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.94, metalness: 0.02, envMapIntensity: 0.07 });
   patchStd(M.groundCity, { rim: 0.0, noiseAmp: 0.22, noiseScale: 0.015, aoMode: 0, flatR: 0.94 }); regNormal(M.groundCity, 0.25); regEnv(M.groundCity, 0.07);
@@ -235,10 +238,12 @@ export function buildMaterials() {
   patchStd(M.tile, { rim: 0.18, rimPower: 2.6, noiseAmp: 0.4, noiseScale: 0.3, aoMode: 0, flatR: 0.8, caustic: 0.7 }); regNormal(M.tile, 0.4); regEnv(M.tile, 0.55);
   // v3 수영장 바닥 (타일 + 레인 라인) — v5.0: Voronoi 2겹 워터 코스틱
   M.poolFloor = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.poolFloor, normalMap: T.glassNormal, normalScale: new THREE.Vector2(0.3, 0.3), roughness: 0.36, metalness: 0.04, envMapIntensity: 0.5, side: THREE.DoubleSide });
-  patchStd(M.poolFloor, { rim: 0.0, noiseAmp: 0.3, noiseScale: 0.25, aoMode: 0, flatR: 0.6, caustic: 0.9 }); regNormal(M.poolFloor, 0.3); regEnv(M.poolFloor, 0.5);
-  // 수영장 코핑(테두리 석재) + 레인 로프
-  M.coping = new THREE.MeshStandardMaterial({ color: 0xbdb7a8, roughness: 0.62, metalness: 0.02, envMapIntensity: 0.3 });
-  patchStd(M.coping, { rim: 0.1, noiseAmp: 0.18, noiseScale: 0.4, flatR: 0.75 }); regEnv(M.coping, 0.3);
+  patchStd(M.poolFloor, { rim: 0.0, noiseAmp: 0.3, noiseScale: 0.25, aoMode: 0, flatR: 0.6, caustic: 0.78 }); regNormal(M.poolFloor, 0.3); regEnv(M.poolFloor, 0.5);
+  // 수영장 코핑(테두리) — v5.1: 밝은 따뜻한 아이보리/베이지 석재 링 + 둥근 엣지(토러스)
+  M.coping = new THREE.MeshStandardMaterial({ color: 0xffffff, map: T.copingAlbedo, roughness: 0.56, metalness: 0.02, envMapIntensity: 0.28 });
+  patchStd(M.coping, { rim: 0.1, noiseAmp: 0.14, noiseScale: 0.4, flatR: 0.72 }); regEnv(M.coping, 0.28);
+  M.copingEdge = new THREE.MeshStandardMaterial({ color: 0xf0e4c8, roughness: 0.46, metalness: 0.02, envMapIntensity: 0.32 });
+  patchStd(M.copingEdge, { rim: 0.12, noiseAmp: 0.1, noiseScale: 0.5, flatR: 0.62 }); regEnv(M.copingEdge, 0.32);
   M.rope = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.02, envMapIntensity: 0.5 });
   patchStd(M.rope, { rim: 0.2, noiseAmp: 0.1, noiseScale: 1.5, flatR: 0.55 }); regEnv(M.rope, 0.5);
   // 도심 원경 빌딩
@@ -658,15 +663,29 @@ export function buildCity() {
   cg.add(ground);
   S.groundMesh = ground;
 
-  // 수변 데크 링 (수영장 가장자리 30.2m → 광장 108m)
-  const deckGeo = new THREE.RingGeometry(30.15, 108, 128, 1);
+  // 수변 데크 링 (v5.1: 수영장 가장자리 30.15m → 52m 따뜻한 베이지/샌드 석재 데크)
+  const deckGeo = new THREE.RingGeometry(30.15, 52, 128, 1);
   deckGeo.rotateX(-Math.PI / 2);
-  S.tex.deckAlbedo.repeat.set(52, 52);
+  S.tex.deckAlbedo.repeat.set(25, 25);
   const deck = new THREE.Mesh(deckGeo, S.mat.deck);
   deck.position.set(POOL.cx, 0.3, 0);
   deck.receiveShadow = true;
   cg.add(deck);
   S.deckMesh = deck;
+
+  // v5.1 공원 잔디 링 (52m → 108m) — 싱그러운 초록 잔디로 하늘·물(쿨톤)과 웜/그린 대비
+  const lawnGeo = new THREE.RingGeometry(52, 108, 128, 1);
+  lawnGeo.rotateX(-Math.PI / 2);
+  S.tex.lawnAlbedo.repeat.set(40, 40);
+  const lawn = new THREE.Mesh(lawnGeo, S.mat.lawn);
+  lawn.position.set(POOL.cx, 0.3, 0);
+  lawn.receiveShadow = true;
+  cg.add(lawn);
+  S.lawnMesh = lawn;
+  // 데크·잔디 경계 석재 엣지 링
+  const lawnEdge = new THREE.Mesh(new THREE.RingGeometry(51.65, 52.35, 128, 1), S.mat.copingEdge);
+  lawnEdge.rotation.x = -Math.PI / 2; lawnEdge.position.set(POOL.cx, 0.305, 0);
+  lawnEdge.receiveShadow = true; cg.add(lawnEdge);
 
   // 수영장 벽 (원통형 개방) + 바닥 타일·레인 라인 + 코핑(테두리)
   const wallGeo = new THREE.CylinderGeometry(POOL.r, POOL.r, 14, 72, 1, true);
@@ -684,12 +703,17 @@ export function buildCity() {
   cg.add(poolFloor);
   S.poolFloorMesh = poolFloor;
 
-  // 코핑 (수영장 가장자리 석재 테두리) + 물넘침 홈
-  const coping = new THREE.Mesh(new THREE.TorusGeometry(POOL.r + 0.25, 0.24, 8, 96), S.mat.coping);
-  coping.rotation.x = Math.PI / 2; coping.position.set(POOL.cx, 0.32, 0);
-  cg.add(coping);
-  const gutter = new THREE.Mesh(new THREE.RingGeometry(POOL.r + 0.6, POOL.r + 1.5, 96), new THREE.MeshStandardMaterial({ color: 0x7d8fa3, roughness: 0.5, metalness: 0.2 }));
-  gutter.rotation.x = -Math.PI / 2; gutter.position.set(POOL.cx, 0.315, 0);
+  // v5.1 코핑: 밝은 따뜻한 아이보리 석재 링 + 둥근 엣지(토러스)로 수영장 경계를 선명하게
+  S.tex.copingAlbedo.repeat.set(16, 16);
+  const coping = new THREE.Mesh(new THREE.RingGeometry(POOL.r - 0.35, POOL.r + 1.85, 128, 1), S.mat.coping);
+  coping.rotation.x = -Math.PI / 2; coping.position.set(POOL.cx, 0.355, 0);
+  coping.receiveShadow = true; cg.add(coping);
+  const copingEdge = new THREE.Mesh(new THREE.TorusGeometry(POOL.r + 0.25, 0.28, 8, 96), S.mat.copingEdge);
+  copingEdge.rotation.x = Math.PI / 2; copingEdge.position.set(POOL.cx, 0.34, 0);
+  cg.add(copingEdge);
+  // 물넘침 홈(배수 슬롯) — 코핑 바깥의 얇은 따뜻한 다크 홈
+  const gutter = new THREE.Mesh(new THREE.RingGeometry(POOL.r + 1.85, POOL.r + 2.25, 96), new THREE.MeshStandardMaterial({ color: 0x8a7a62, roughness: 0.62, metalness: 0.12 }));
+  gutter.rotation.x = -Math.PI / 2; gutter.position.set(POOL.cx, 0.318, 0);
   cg.add(gutter);
 
   // 레인 로프 (수면에 뜬 부표 줄 — 6개 레인 경계)
@@ -845,7 +869,7 @@ export function buildWater() {
     uTime: { value: 0 }, uCamPos: { value: new THREE.Vector3() }, uCamUnder: { value: 0 },
     uSunDir: { value: new THREE.Vector3().copy(RT.SUN_DIR) }, uSunCol: { value: new THREE.Color(0xfff1cf) }, uPoolLight: { value: 0 },
     uSkyTop: { value: new THREE.Color(0x1756bd) }, uSkyMid: { value: new THREE.Color(0x3b84dd) }, uSkyBot: { value: new THREE.Color(0xa9d1f1) },
-    uDeep: { value: new THREE.Color(0x06386a) }, uShallow: { value: new THREE.Color(0x2aa4ea) }, uPoolCol: { value: new THREE.Color(0x1f9ad0) },
+    uDeep: { value: new THREE.Color(0x06495f) }, uShallow: { value: new THREE.Color(0x5cf0d6) }, uPoolCol: { value: new THREE.Color(0x1ad6cf) },
     uFogCol: { value: new THREE.Color(0xbfe0ff) }, uFogNear: { value: 100 }, uFogFar: { value: 1600 },
     tRefl: { value: null }, uReflMatrix: { value: new THREE.Matrix4() }, uReflK: { value: 0 }, uReflMin: { value: 0.30 }, uReflDebug: { value: 0 },
     uCaustics: { value: 0.55 }, uSplashPos: { value: new THREE.Vector3() }, uSplashT: { value: -100 },
@@ -908,6 +932,11 @@ export function buildWater() {
         // 수영장 가장자리 물넘침 스파클
         float edge = smoothstep(uPool.z - 1.6, uPool.z - 0.2, poolD) * poolIn;
         g += normalize(p - uPool.xy + vec2(1e-4)) * edge * 0.22 * sin(poolD * 5.0 - t * 3.0);
+        // v5.1 수면 가장자리 하얀 포말(코핑 림) — "여기부터 물이다" 경계를 한눈에
+        float rimD = smoothstep(uPool.z - 2.4, uPool.z - 0.05, poolD);
+        float rimN = wNoise(p * 1.35 + vec2(t * 0.35, -t * 0.28)) * 0.62 + wNoise(p * 3.3 - vec2(t * 0.55, t * 0.40)) * 0.38;
+        float rimFoam = poolIn * smoothstep(0.62, 0.98, rimD + (rimN - 0.5) * 0.62);
+        float rimThin = poolIn * smoothstep(0.86, 0.995, rimD) * (0.55 + 0.45 * rimN);
         if (uSplashT > -50.0) {
           float age = t - uSplashT;
           if (age > 0.0 && age < 8.0) {
@@ -942,13 +971,14 @@ export function buildWater() {
           vec3 sky = skyFromDir(normalize(R));
           float cw = causWeb(p, t);
           vec3 body = mix(uDeep, uShallow, 0.35 + 0.45 * ndv);
-          // 수영장 안쪽: 밝은 청록 물빛 + 일렁이는 빛무늬 + 야경 수중 조명
+          // 수영장 안쪽: v5.1 밝은 에메랄드 시안/아쿠아 수면층 + 일렁이는 빛무늬 + 야경 수중 조명
           if (poolIn > 0.001) {
-            vec3 poolBody = mix(uPoolCol * 0.62, uPoolCol * 1.12, 0.25 + 0.65 * ndv);
+            vec3 poolBody = mix(uPoolCol * 0.82, uShallow * 1.14, 0.28 + 0.58 * ndv);
             float lane = 1.0 - smoothstep(0.0, 0.55, abs(sin((p.y) * 0.5236)));
-            poolBody = mix(poolBody, poolBody * 0.55, lane * 0.5);
-            poolBody += uSunCol * cw * 0.28 * uCaustics * poolIn;
-            poolBody += vec3(0.16, 0.72, 1.0) * uPoolLight * (0.38 + 0.42 * cw) * (0.65 + 0.35 * ndv);
+            poolBody = mix(poolBody, poolBody * 0.66, lane * 0.30);
+            poolBody += uSunCol * cw * 0.24 * uCaustics;
+            poolBody += vec3(0.55, 1.0, 0.92) * cw * 0.34 * uCaustics * (0.35 + 0.65 * ndv);
+            poolBody += vec3(0.24, 0.95, 0.88) * uPoolLight * (0.38 + 0.42 * cw) * (0.65 + 0.35 * ndv);
             body = mix(body, poolBody, poolIn);
           }
           vec3 refl = sky;
@@ -963,13 +993,17 @@ export function buildWater() {
           }
           float sd = max(dot(R, normalize(uSunDir)), 0.0);
           refl += uSunCol * (pow(sd, 320.0) * 3.6 + pow(sd, 26.0) * 0.30);
-          // 매질 흡수/틴트: 수직 시 바닥(타일·코스틱)이 맑게 비치고, 저각 시 반사가 지배 (물리적 프리멀티플라이드 블렌딩)
-          float absorb = mix(0.07, 0.36, 1.0 - ndv);
+          // 매질 흡수/틴트: 수직 시 바닥(딥 네이비 타일·코스틱)이 맑게 비치고, 저각 시 반사가 지배 (물리적 프리멀티플라이드 블렌딩)
+          float absorb = mix(0.13, 0.50, 1.0 - ndv);
           vec3 prem = refl * fres + body * ((1.0 - fres) * absorb);
           float A = clamp(fres + (1.0 - fres) * absorb, 0.06, 0.94);
           col = prem / max(A, 1e-3);
-          col += vec3(0.86, 0.95, 1.0) * foam * 1.25;
+          col += vec3(0.88, 0.99, 0.97) * foam * 1.25;
           col += vec3(0.92, 0.98, 1.0) * edge * 0.18;
+          // v5.1 수면 가장자리·입수 구역 하얀 포말 강조
+          col = mix(col, vec3(0.95, 1.0, 0.99), rimFoam * 0.72);
+          col += vec3(0.88, 1.0, 0.98) * rimThin * 0.55;
+          A = max(A, rimFoam * 0.9);
           col = mix(col, uFogCol, fogF * 0.5);
           alpha = A;
         }
@@ -2111,8 +2145,8 @@ function applyTodEmissive(E) {
   if (M.patinaDark) { M.patinaDark.emissive.setHex(0x2c8a6e); M.patinaDark.emissiveIntensity = E.patinaDark; }
   // 수영장 수중 조명 — 야경일 때만 풀바닥·타일이 은은하게 청록빛을 낸다
   const poolGlow = E.poolGlow || 0;
-  if (M.poolFloor) { M.poolFloor.emissive.setHex(0x0f78b0); M.poolFloor.emissiveIntensity = poolGlow; }
-  if (M.tile) { M.tile.emissive.setHex(0x0f78b0); M.tile.emissiveIntensity = poolGlow * 0.55; }
+  if (M.poolFloor) { M.poolFloor.emissive.setHex(0x1fb8c8); M.poolFloor.emissiveIntensity = poolGlow; }
+  if (M.tile) { M.tile.emissive.setHex(0x16a2b6); M.tile.emissiveIntensity = poolGlow * 0.55; }
 }
 
 const SPACE_PAL = {
