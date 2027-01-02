@@ -1,8 +1,9 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.0 — vfx.js
+   스카이스크래퍼 다이빙 v5.2 — vfx.js
    ① 3D 스플래시(크라운 물막·동심원 파문 3겹·물방울/미스트/수중 기포)
    ② 공기를 가르는 낙하 VFX: 3D 스피드라인(Air Streaks) · 슬립스트림/와류 리본 · 구름 통과 안개
    ③ 물보라 파티클(2D물리→3D) · 낙하 궤적
+   ④ v5.2 공기 저항 구름 라인(DRAGFX): dragLevel·속도 연동 — 손끝·팔꿈치·어깨·허리·엉덩이에서 위로 흐르는 반투명 하얀 와류 리본
    ============================================================================ */
 import { TAU, clamp, lerp, damp, smoothstep, rng, CLOUD_LAYERS, POOL } from './constants.js';
 import { S, RT } from './state.js';
@@ -595,6 +596,169 @@ export function airState() {
     ribStrength: +AIR.ribStrength.toFixed(3), turb: +AIR.turb.toFixed(3),
     linesVisible: !!(AIR.lines && AIR.lines.visible), ribbonsVisible: !!(AIR.ribMesh && AIR.ribMesh.visible),
     lineCount: AIR.N, ribbonCount: AIR.RIB, overlayOpacity: AIR.overlay ? +(parseFloat(AIR.overlay.style.opacity) || 0).toFixed(3) : null,
-    ribAlloc: AIR.ribAlloc || 0, ribMaxN: AIR.ribMaxN || 0, ribCap: AIR.RIB_PTS
+    ribAlloc: AIR.ribAlloc || 0, ribMaxN: AIR.ribMaxN || 0, ribCap: AIR.RIB_PTS,
+    drag: {
+      visible: !!(DRAGFX.mesh && DRAGFX.mesh.visible), opacity: +DRAGFX.opacity.toFixed(3), level: +DRAGFX.level.toFixed(3),
+      streams: DRAGFX.streams, streamCount: DRAGFX.N, segs: DRAGFX.SEG, width: +DRAGFX.width.toFixed(3), len: +DRAGFX.len.toFixed(2),
+      verts: DRAGFX.N * (DRAGFX.SEG + 1) * 2
+    }
   };
+}
+
+// ============================================================================
+//  v5.2 공기 저항 구름 라인 (Air-drag cloud streamlines · DRAGFX)
+//   · 다이버 앵커 10곳(양 손끝·팔꿈치·어깨·허리·엉덩이)에서 위쪽(+Y)으로 흐르는 카메라 빌보드 리본 10개.
+//   · dragLevel(공기 저항 0..1)과 낙하 속도에 연동: 수평+팔 벌림이면 굵고 선명, 유선형·스핀·TUCK 이면 가늘어지거나 사라진다.
+//   · 단일 BufferGeometry 고정 버퍼(260 정점 · 720 인덱스 · 프레임당 객체 할당 0) + 가벼운 리본 셰이더 — 모바일 OK.
+// ============================================================================
+const DRAG_N = 10, DRAG_SEG = 12;
+const _dragNodes = new Float32Array(3 * (DRAG_SEG + 1));
+const _dP = new THREE.Vector3(), _dTan = new THREE.Vector3(), _dSide = new THREE.Vector3();
+export const DRAGFX = {
+  built: false, mesh: null, geo: null, pos: null, alpha: null, mat: null,
+  N: DRAG_N, SEG: DRAG_SEG, opacity: 0, level: 0, width: 0, len: 0, streams: 0, frames: 0
+};
+
+export function buildAirDrag() {
+  const scene = RT.scene;
+  const N = DRAG_N, SEG = DRAG_SEG, VPS = (SEG + 1) * 2, total = N * VPS;
+  const pos = new Float32Array(total * 3), alpha = new Float32Array(total);
+  const side = new Float32Array(total), vcoord = new Float32Array(total);
+  const idx = [];
+  for (let s = 0; s < N; s++) {
+    for (let k = 0; k <= SEG; k++) {
+      const vi = s * VPS + k * 2;
+      side[vi] = -1; side[vi + 1] = 1; vcoord[vi] = k / SEG; vcoord[vi + 1] = k / SEG;
+    }
+    for (let k = 0; k < SEG; k++) {
+      const a = s * VPS + k * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+  geo.setAttribute('aSide', new THREE.BufferAttribute(side, 1));
+  geo.setAttribute('aV', new THREE.BufferAttribute(vcoord, 1));
+  geo.setIndex(idx);
+  geo.setDrawRange(0, idx.length);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(0.98, 1.02, 1.10) }, uOpacity: { value: 0 } },
+    vertexShader: `attribute float aAlpha; attribute float aSide; attribute float aV; varying float vA; varying float vS; varying float vV;
+      void main(){ vA = aAlpha; vS = aSide; vV = aV; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying float vA; varying float vS; varying float vV; uniform vec3 uColor; uniform float uOpacity;
+      void main(){
+        float edge = 1.0 - smoothstep(0.30, 1.0, abs(vS));
+        float cloud = 0.70 + 0.30 * sin(vV * 22.0 + vS * 2.6 + uOpacity * 4.0);
+        float a = edge * cloud * vA * uOpacity;
+        if (a < 0.003) discard;
+        gl_FragColor = vec4(uColor, clamp(a, 0.0, 1.0));
+      }`,
+    transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide, blending: THREE.NormalBlending, fog: false
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false; mesh.renderOrder = 8; mesh.visible = false;
+  scene.add(mesh);
+  DRAGFX.geo = geo; DRAGFX.pos = pos; DRAGFX.alpha = alpha; DRAGFX.mat = mat; DRAGFX.mesh = mesh;
+  DRAGFX.opacity = 0; DRAGFX.level = 0; DRAGFX.streams = 0;
+  DRAGFX.built = true;
+}
+
+export function resetAirDrag() {
+  DRAGFX.opacity = 0; DRAGFX.level = 0; DRAGFX.streams = 0;
+  if (DRAGFX.mat) DRAGFX.mat.uniforms.uOpacity.value = 0;
+  if (DRAGFX.mesh) DRAGFX.mesh.visible = false;
+}
+
+// 앵커 10곳: 0·1 양 손끝 / 2·3 양 팔꿈치 / 4·5 양 어깨 / 6·7 허리 좌우 / 8·9 엉덩이 좌우
+function dragAnchor(pr, root, i, out) {
+  let o = null;
+  if (i === 0 || i === 1) {
+    const arm = i === 0 ? pr.armL : pr.armR;
+    const fg = arm && arm.fingers && arm.fingers[1];   // 가운데 손가락 끝 관절
+    o = fg && fg.joints && fg.joints[fg.joints.length - 1];
+  } else if (i === 2 || i === 3) o = (i === 2 ? pr.armL : pr.armR) && (i === 2 ? pr.armL : pr.armR).el;
+  else if (i === 4 || i === 5) o = (i === 4 ? pr.armL : pr.armR) && (i === 4 ? pr.armL : pr.armR).sh;
+  if (o) { o.getWorldPosition(out); return true; }
+  if (!root) return false;
+  if (i === 6) { out.set(0, 0.10, 0.16); root.localToWorld(out); return true; }
+  if (i === 7) { out.set(0, 0.10, -0.16); root.localToWorld(out); return true; }
+  if (i === 8) { out.set(0, -0.05, 0.15); root.localToWorld(out); return true; }
+  if (i === 9) { out.set(0, -0.05, -0.15); root.localToWorld(out); return true; }
+  return false;
+}
+
+export function updateAirDrag(dt) {
+  if (!DRAGFX.built) return;
+  const dtt = (dt == null) ? 0.016 : dt;
+  const st = game.state;
+  const drag = game.drag || {};
+  const level = clamp(drag.dragLevel == null ? 0 : drag.dragLevel, 0, 1);
+  const spd = Math.abs(game.diver.vy || 0);
+  const speedK = clamp((spd - 6) / 100, 0, 1);
+  const active = st === 'diving' && !(game.replay && game.replay.active);
+  const target = active ? smoothstep(0.32, 0.88, level) * smoothstep(0.02, 0.28, speedK) : 0;
+  DRAGFX.opacity = damp(DRAGFX.opacity, target, 8, dtt);
+  DRAGFX.level = level;
+  DRAGFX.frames++; DRAGFX.frames = DRAGFX.frames % 1000000;
+  const mesh = DRAGFX.mesh, mat = DRAGFX.mat;
+  if (!mesh) return;
+  if (!active || DRAGFX.opacity < 0.004) {
+    mesh.visible = false; if (mat) mat.uniforms.uOpacity.value = 0; DRAGFX.streams = 0;
+    return;
+  }
+  const D = S.diver;
+  if (!D || !D.root || !D.parts) { mesh.visible = false; return; }
+  D.root.updateMatrixWorld(true);
+  const pr = D.parts, root = D.root, camera = RT.camera;
+  const pos = DRAGFX.pos, alpha = DRAGFX.alpha;
+  const tNow = S.time || 0;
+  const lenBase = (2.0 + 3.0 * speedK) * (0.70 + 0.30 * level);
+  const wBase = (0.035 + 0.165 * level) * (0.60 + 0.40 * speedK);
+  const VPS = (DRAG_SEG + 1) * 2;
+  let streams = 0;
+  for (let s = 0; s < DRAG_N; s++) {
+    const base = s * VPS;
+    if (!dragAnchor(pr, root, s, _dP)) { for (let k = 0; k < VPS; k++) alpha[base + k] = 0; continue; }
+    streams++;
+    const ax = _dP.x, ay = _dP.y, az = _dP.z;
+    const ph = s * 1.73 + 0.4;
+    const fl = 1 + 0.26 * Math.sin(ph * 2.1);
+    const len = lenBase * fl;
+    const w0 = wBase * (0.75 + 0.35 * Math.sin(ph * 1.3 + 1.0));
+    const ampX = (0.05 + 0.21 * level) * fl;
+    const ampZ = (0.04 + 0.15 * level) * (1.25 - 0.3 * fl);
+    const drift = 0.10 * level;
+    for (let k = 0; k <= DRAG_SEG; k++) {
+      const t = k / DRAG_SEG;
+      const wob = Math.pow(t, 0.85);
+      const nx = ax + Math.sin(t * 7.0 + ph + tNow * 3.2) * ampX * wob + drift * t;
+      const ny = ay + t * len;
+      const nz = az + Math.cos(t * 5.6 + ph * 1.7 + tNow * 2.6) * ampZ * wob;
+      const o = k * 3; _dragNodes[o] = nx; _dragNodes[o + 1] = ny; _dragNodes[o + 2] = nz;
+    }
+    for (let k = 0; k <= DRAG_SEG; k++) {
+      const t = k / DRAG_SEG;
+      const ka = k > 0 ? k - 1 : k, kb = k < DRAG_SEG ? k + 1 : k;
+      const oa = ka * 3, ob = kb * 3, o = k * 3;
+      const px = _dragNodes[o], py = _dragNodes[o + 1], pz = _dragNodes[o + 2];
+      _dTan.set(_dragNodes[ob] - _dragNodes[oa], _dragNodes[ob + 1] - _dragNodes[oa + 1], _dragNodes[ob + 2] - _dragNodes[oa + 2]);
+      const vx = camera.position.x - px, vy = camera.position.y - py, vz = camera.position.z - pz;
+      _dSide.set(_dTan.y * vz - _dTan.z * vy, _dTan.z * vx - _dTan.x * vz, _dTan.x * vy - _dTan.y * vx);
+      const sl = _dSide.length() || 1; _dSide.multiplyScalar(1 / sl);
+      const taper = (1 - 0.72 * t) * Math.min(1, 0.35 + t * 5.0);
+      const w = w0 * taper;
+      const along = Math.pow(1 - t, 1.05) * Math.min(1, 0.22 + t * 8.0);
+      const av = along * (0.78 + 0.22 * Math.sin(t * 12.0 + ph + tNow * 4.6));
+      const vi = base + k * 2, po = vi * 3;
+      pos[po] = px + _dSide.x * w; pos[po + 1] = py + _dSide.y * w; pos[po + 2] = pz + _dSide.z * w;
+      pos[po + 3] = px - _dSide.x * w; pos[po + 4] = py - _dSide.y * w; pos[po + 5] = pz - _dSide.z * w;
+      alpha[vi] = av; alpha[vi + 1] = av;
+    }
+  }
+  DRAGFX.geo.attributes.position.needsUpdate = true;
+  DRAGFX.geo.attributes.aAlpha.needsUpdate = true;
+  if (mat) mat.uniforms.uOpacity.value = DRAGFX.opacity;
+  DRAGFX.width = wBase; DRAGFX.len = lenBase; DRAGFX.streams = streams;
+  mesh.visible = streams > 0;
 }

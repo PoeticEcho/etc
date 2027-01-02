@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.9 — main.js
+   스카이스크래퍼 다이빙 v5.2 — main.js
    Three.js 렌더러·카메라·입력·메인 루프·UI 바인딩·사운드 버튼·모듈 훅 연결·검증 핸들
    (v3.1: 저속모드 기본 ON UI · 입수각 검증 핸들 추가)
    (v4.0: 히든 우주 이스터에그 · 우주 모드 토글 · 우주 배경 카메라 · 새 핸들)
@@ -15,6 +15,8 @@
    (v4.8: 올림픽 피니시 리플레이 — 링버퍼 기록 → 결과 카드와 함께 수면 옆 중계 카메라 0.35× 자동 루프 · REPLAY 배지/일시정지/종료
           · 잠수 깊이(depthM) 물리 + 수중 기포·실시간 깊이 표시 + 결과 카드 '잠수 깊이' · 물 위 3D 러버덕 튜브(+DUCK! 보너스))
    (v5.1.1: 자동 루프 제거 — 0.35× 리플레이 1회 자동 재생 후 결과 화면으로 종료, 결과 카드 🎬 다시 보기 버튼으로 같은 클립 1회 재생)
+   (v5.2: 리플레이 중 결과 카드 숨김(선수·러버덕 가림 해소) · 최종 점수 0~10.0 만점 상한 클램프 · 공기 저항 물리(자세·수평도·팔벌림·스핀 연동)
+          · 공기 저항 구름 라인 DRAGFX(3D 와류 리본) + __sky.airDrag() 검증 핸들)
    (v4.9: 수직 스와이프 🌪️ 트위스트 · 도약 방향(Forward/Back/Reverse) · ⚖️ 올림픽 심판 모드 토글(기본 OFF·localStorage) + 지정 기술 칩
           · 결과 카드 수행 기술/DD/시그니처 배지/5인 심판 점수판 · __sky.tricks()/twist()/contract()/olympic()/dir() 핸들)
    ============================================================================ */
@@ -30,9 +32,10 @@ import {
 import { buildDiver, poseDiver, updateDiver3, setDiverMood, FACE, getSpineBend } from './diver.js';
 import {
   initSplash3, clearSplash3, spawnSplash3, updateSplash3, buildParticles, updateParticles3, buildTrail,
-  updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR
+  updateTrail3, buildAirCut, updateAirCut, resetAirCut, airState, AIR,
+  buildAirDrag, updateAirDrag, resetAirDrag, DRAGFX
 } from './vfx.js';
-import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo, depthInfo, depthFromEntry, depthQuality, cancelResultTimer, addTwistKick, setTwistVel, twistInfo, trickInfo, contractInfo, setDiveDirPhysics, setOlympicPhysics } from './physics.js';
+import { game, SPLASH, resetGame, startDive, springTap, springInfo, coachFor, update, updateSlowSplash, resetSplashSlow, updateLabels, pxToWX, diverVisY, startSurfacing, updateParticles, updateHUDText, evaluateEntry, bodyLowY, ENTRY_FLAT_DEG, BODY_EXT, setArmTarget, graceInfo, depthInfo, depthFromEntry, depthQuality, cancelResultTimer, addTwistKick, setTwistVel, twistInfo, trickInfo, contractInfo, setDiveDirPhysics, setOlympicPhysics, airDragInfo, MAX_SCORE } from './physics.js';
 import { DIRS, POSTURES, ddFor, diveCode, trickShortName, trickFullName, judgeScores, olympicScore, makeContract, evaluateContract, fmtRev, trackerInfo } from './tricks.js';
 import {
   initReflection, initReflectVecs, initPost, renderMain, gfxFrame, gfxApply, gfxLoad, gfxSave, gfxInitUI,
@@ -784,6 +787,13 @@ function syncReplayUI() {
     if (on) UI.hud.classList.add('hidden');
     else if (game.state === 'finished') UI.hud.classList.remove('hidden');
   }
+  // v5.2: 리플레이 재생 중에는 하단 결과 카드를 숨긴다 — 선수 입수·잠수·러버덕 튜브 장면을 100% 보이게
+  //       (리플레이 자동 종료 또는 ✕ 종료 → REP.active=false 순간 결과 카드가 다시 나타난다. 다시 보기 재생 중에도 숨김)
+  const sp = UI.scorePanel || (UI.scorePanel = document.getElementById('scorePanel'));
+  if (sp) {
+    if (on) sp.classList.add('hidden');
+    else if (game.state === 'finished' && game.entry) sp.classList.remove('hidden');
+  }
 }
 HOOKS.replayUI = () => { try { syncReplayUI(); } catch (e) {} };
 HOOKS.replayDuck = () => { try { duckReplayAttach(); tweenDuckToast(); AudioEngine.duckQuack(); } catch (e) {} };
@@ -944,6 +954,7 @@ function boot3D() {
   buildTrail();
   buildEffects();
   buildAirCut();
+  buildAirDrag();
   initSplash3();
   buildLandmarks();
   initPost();
@@ -990,6 +1001,7 @@ HOOKS.clearSplash3 = clearSplash3;
 HOOKS.getSpineBend = getSpineBend;   // v3.1: TUCK 허리 굽힘 보정 (골반→머리 벡터 기준 입수각 판정)
 HOOKS.onReset = (full) => {
   resetAirCut();
+  resetAirDrag();
   AudioEngine.stopWind();
   if (full) AudioEngine.underwater(false);
   syncSlowUI();
@@ -1183,6 +1195,7 @@ function render3D(rawDt) {
   updateCamera3(dt);
   updateAtmosphere3(dt);
   updateAirCut(dt);
+  updateAirDrag(dt);
   updateSplash3(dt * animK);
   updateParticles3();
   updateTrail3();
@@ -1451,7 +1464,7 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v5.1.1',
+  version: 'v5.2',
   get game() { return game; }, P,
   GFX,
   // v4.9 🧭 도약 방향 · 🌪️ 트위스트 · 기술 인식 · ⚖️ 올림픽 심판 검증 핸들
@@ -1595,7 +1608,7 @@ window.__sky = {
     const dt = rawDt || 0.01667;
     for (let i = 0; i < (n | 0); i++) {
       updateSlowSplash(dt); update(dt); gfxAdaptFeed(dt); gfxFrame(dt);
-      updateDiver3(dt); updateCamera3(dt); updateAtmosphere3(dt); updateAirCut(dt);
+      updateDiver3(dt); updateCamera3(dt); updateAtmosphere3(dt); updateAirCut(dt); updateAirDrag(dt);
       updateSplash3(dt * clamp(game.timeScale, 0.02, 1)); updateParticles3(); updateTrail3(); updateLandmarks();
     }
   },
@@ -1606,7 +1619,7 @@ window.__sky = {
   tuck: (on) => { game.input.isTouching = !!on; },
   cam: () => (W3D.ok ? { x: +RT.camera.position.x.toFixed(2), y: +RT.camera.position.y.toFixed(2), z: +RT.camera.position.z.toFixed(2), fov: +RT.camera.fov.toFixed(1), shake: +(CAM.shake || 0).toFixed(2) } : null),
   water: () => (W3D.ok ? { splashT: S.waterUni.uSplashT.value, reflK: S.waterUni.uReflK.value, camUnder: S.waterUni.uCamUnder.value, time: +S.time.toFixed(2) } : null),
-  renderNow: () => { if (W3D.ok) render3D(0.016); },
+  renderNow: (dt) => { if (W3D.ok) render3D(dt == null ? 0.016 : dt); },
   renderOnly: () => { if (W3D.ok) renderMain(); },
   atmoOnly: (dt) => { if (W3D.ok) updateAtmosphere3(dt || 0.016); },
   freeze: (b) => { FROZEN = !!b; },
@@ -1668,6 +1681,10 @@ window.__sky = {
     bgmIsOn: () => AudioEngine.isMusicOn()
   },
   aircut: airState,
+  // v5.2 공기 저항 물리 · 구름 라인 검증 핸들 (수평+팔벌림 < 기본 < TUCK+스핀 속도 비교용)
+  airDrag: () => airDragInfo(),
+  dragFx: () => ({ built: !!DRAGFX.built, opacity: +DRAGFX.opacity.toFixed(3), level: +DRAGFX.level.toFixed(3), streams: DRAGFX.streams, streamCount: DRAGFX.N, segs: DRAGFX.SEG, width: +DRAGFX.width.toFixed(3), len: +DRAGFX.len.toFixed(2), visible: !!(DRAGFX.mesh && DRAGFX.mesh.visible) }),
+  scoreCap: (score, bonus) => (() => { const s = +score || 0, b = +bonus || 0; const r = Math.min(MAX_SCORE, Math.max(0, s + b)); return { score: s, bonus: b, raw: +(s + b).toFixed(3), final: +r.toFixed(3), capped: s + b > MAX_SCORE + 1e-9, max: MAX_SCORE }; })(),
   dbg: { S, SHARED, get scene() { return RT.scene; }, get camera() { return RT.camera; }, get renderer() { return RT.renderer; }, get THREE() { return window.THREE; }, get RT() { return RT; }, AirClip: AIR, get POST() { return POST; } }
 };
 

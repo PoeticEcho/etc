@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v3.1 — constants.js
+   스카이스크래퍼 다이빙 v5.2 — constants.js
    수학 헬퍼 · 물리 상수(P) · 랜드마크 메타(LMS) · 구름 층 고도 · 그래픽 키 · 저속모드 정책
    ============================================================================ */
 
@@ -80,7 +80,7 @@ export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
 export const OLYMPIC_STORE_KEY = 'skyscraper-diving-olympic-v1';   // v4.9 올림픽 심판 모드 ON/OFF 저장 키 (기본 OFF)
-export const APP_VERSION = 'v5.1.1';
+export const APP_VERSION = 'v5.2';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
@@ -275,4 +275,35 @@ export function spaceZones(a) {
 export function fmtAltM(a) {
   const v = Math.round(Math.max(0, a));
   return v.toLocaleString('en-US') + 'm';
+}
+
+// ------------------------------------------------------------------ v5.2 공기 저항 물리 계수 (자세·수평도·팔 벌림·스핀 연동)
+//  · 기본(수직 유선형 LAYOUT · 팔 모음 · 스핀 없음) 배율 = 1.0 — 기존 낙하 궤적·템포 그대로.
+//  · 감속(스카이다이빙 브레이크): 배/등이 지면을 향한 수평 자세(|sin angle|→1) + 팔 벌림(armSpread→1) → 단면적↑ → 배율 최대 3.0
+//    (수평만으로 2.0 · 수평+팔 벌림 3.0 · 수직+팔 벌림 1.45). 종단속도가 낮아져 실제 낙하 속도가 눈에 띄게 줄어든다.
+//  · 가속(유선형·TUCK·스핀): TUCK(poseFactor→1) ×0.5 · TUCK 시 수평 의존 80% 완화(구형 단면) · 고속 스핀(|angularVel|≥spinRef) ×0.55
+//    → 배율 최소 약 0.31 — 낙하 속도가 빨라진다.
+//  · 우주 모드: 압축 고도(100km)에 따른 공기 밀도 계수 rho(0..1)를 곱해 저밀도·진공 구간에서는 새 저항 변조가 자연스럽게 사라진다.
+export const AIRDRAG = {
+  horizGain: 1.0,        // 수평도(|sin angle|) 1 → 저항 배율 +1.0
+  armGain: 0.45,         // 팔 벌림 기본 항 (수평일 때 armGain + (1−armGain)·1 = +1.0)
+  tuckGain: 0.5,         // TUCK 자세 → 저항 ×(1 − 0.5) = ×0.5
+  tuckSym: 0.8,          // TUCK 시 수평 의존 80% 완화 (공 모양에 가까운 단면)
+  spinGain: 0.45,        // 고속 스핀 → 저항 ×(1 − 0.45) = ×0.55
+  spinRef: 0.9,          // spinK=1 이 되는 각속도(rad / 게임 dt) — 일반 TUCK 회전(≈1.05)이면 포화
+  minMul: 0.28,          // dragLevel 정규화 하한 (TUCK+스핀 최소 배율 부근)
+  maxMul: 3.0,           // dragLevel 정규화 상한 (수평+팔 벌림)
+  // 우주 모드 표시 고도(m) → 공기 밀도 계수 rho (1=해수면, 0=진공) 오름차순
+  rhoAnchors: [[0, 1.0], [12000, 0.62], [20000, 0.28], [36000, 0.08], [50000, 0.03], [75000, 0.008], [100000, 0.0005]]
+};
+export function airDensityAtAlt(alt) {
+  const A = AIRDRAG.rhoAnchors;
+  if (alt <= A[0][0]) return A[0][1];
+  const n = A.length;
+  if (alt >= A[n - 1][0]) return A[n - 1][1];
+  for (let i = 0; i < n - 1; i++) {
+    const a = A[i], b = A[i + 1];
+    if (alt >= a[0] && alt <= b[0]) { const t = (alt - a[0]) / Math.max(1e-9, b[0] - a[0]); return clamp(a[1] + (b[1] - a[1]) * t, 0, 1); }
+  }
+  return A[n - 1][1];
 }

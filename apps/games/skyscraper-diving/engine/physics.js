@@ -1,5 +1,5 @@
 /* ============================================================================
-   스카이스크래퍼 다이빙 v4.7 — physics.js
+   스카이스크래퍼 다이빙 v5.2 — physics.js
    낙하·회전(꾹 누름/떼기/탭탭)·수중 감속·부상 상태 머신·점수·등급·입수 슬로우모션
    + v3.1: 저속모드 기본 ON(진짜 시간 확대) · 입수각 판정 전면 수정(머리부터 수직 기준) · 리딩 엣지 수면 접촉 판정
    + v4.0: 히든 우주 모드(100km 압축 고도 · 마하/열기 HUD · 궤도 입수 / 그을린 배치기 반전 엔딩 · 링 보너스 · 최고 기록)
@@ -8,8 +8,9 @@
    + v4.9: 트위스트(세로축 나사 회전 twist · 수직 스와이프 킥) · 기본 3자세 × 반 바퀴 회전수 기술 인식 + DD/코드
           · 물리 시그니처 3종(이글 브레이크 · 자세 체인 · 더블 퍼펙트 런치) · 도약 방향(Forward/Back/Reverse)
           · ⚖️ 올림픽 5인 심판 채점(기본 OFF) + 지정 기술(Contract) 챌린지
+   + v5.2: 공기 저항 물리(수평 자세·팔 벌림 감속 / TUCK·스핀 가속 · 우주 공기 밀도 rho) · 최종 점수 10.0 상한 클램프
    ============================================================================ */
-import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, TWIST, OLYMPIC, spaceAltFromY, spaceMachFromAlt, fmtAltM } from './constants.js';
+import { clamp, lerp, damp, smoothstep, P, SOUND_STORE_KEY, POOL, SLOW, SPACE, SPRING, ARM, GRACE, DEPTH, DUCK, TWIST, OLYMPIC, AIRDRAG, spaceAltFromY, spaceMachFromAlt, fmtAltM, airDensityAtAlt } from './constants.js';
 import { W3D, UI, HOOKS, S } from './state.js';
 import { updateRecords, recordsText } from './records.js';
 import { DIRS, trickReset, trickTick, trickFinish, trackerInfo, makeContract, evaluateContract, olympicScore } from './tricks.js';
@@ -36,6 +37,8 @@ export let game = {
   grace: { active: false, saved: false, windowSec: GRACE.windowSec, windowUnits: GRACE.windowUnits, rawErrDeg: null, savedErrDeg: null, rawScore: null, savedScore: null, samples: 0, bestLagSec: null },
   space: { heat: 0, maxMach: 0, sonicDone: false, charred: false, steam: null, spins: 0 },
   rings: { list: [], combo: 0, best: 0, bonus: 0, passed: 0, total: 0 },
+  // v5.2 공기 저항 실시간 상태(낙하 중 매 프레임 갱신 · __sky.airDrag() 검증 핸들) — 객체 재할당 없이 숫자만 쓴다
+  drag: { airDrag: 1, mulBase: 1, dragLevel: 0.26, rho: 1, shape: 1, horiz: 0, arm: 0, tuck: 0, spinK: 0, speed: 0, speedKmh: 0, alt: null },
 
   cam: { x: 0, y: 0, targetX: 0, targetY: 0 },
 
@@ -153,6 +156,8 @@ export function resetGame(fullReset = true) {
   // v4.0 우주 상태·링 초기화
   game.space.heat = 0; game.space.maxMach = 0; game.space.sonicDone = false; game.space.charred = false; game.space.steam = null; game.space.spins = 0;
   game.rings.combo = 0; game.rings.best = 0; game.rings.bonus = 0; game.rings.passed = 0; game.rings.total = 0;
+  // v5.2 공기 저항 상태 초기화(기본 수직 유선형 = 배율 1.0)
+  Object.assign(game.drag, { airDrag: 1, mulBase: 1, dragLevel: (1 - AIRDRAG.minMul) / (AIRDRAG.maxMul - AIRDRAG.minMul), rho: 1, shape: 1, horiz: 0, arm: 0, tuck: 0, spinK: 0, speed: 0, speedKmh: 0, alt: null });
   if (UI.hudSpace) UI.hudSpace.classList.add('hidden');
   // 표정·붉은 자국·고글 위치·부상 리액션 초기화
   game.entry = null; game.finishT = 0; game.surfacing = false; game.surfT0 = 0; game.surfK = 0; game.surfFromAngle = 0; game.surfFromY = 0;
@@ -355,6 +360,52 @@ export function graceInfo() {
     diveClock: +game.diveClock.toFixed(3), pushes: GRING.pushes };
 }
 
+// ------------------------------------------------------------------ v5.2 공기 저항 물리 (자세·수평도·팔 벌림·스핀 연동)
+//   · 수평도 horiz = |sin(angle)| (0=몸이 수직, 1=배/등이 지면을 향한 수평 대자)
+//   · TUCK(poseFactor→1) 은 공 모양에 가까워져 수평 의존이 80% 줄고(tuckSym) 저항 자체도 ×0.5
+//   · 고속 스핀(|angularVel|) 은 ×(1−0.45·spinK), 우주 모드에서는 고도별 공기 밀도 rho 를 곱한다.
+//   · 결과 airDrag = 1 + (mulBase − 1) · rho — 기본 수직 유선형(1.0)은 그대로, 브레이크는 최대 3.0(수평+팔 벌림), TUCK+스핀은 최소 ~0.3.
+//   · 물리량은 모두 숫자만 계산(객체 할당 0) → 동일 입력 동일 결과(결정적 시뮬레이션) 유지.
+export const MAX_SCORE = 10.0;
+export function clampFinalScore(score, bonus) {
+  const raw = (Number(score) || 0) + (Number(bonus) || 0);
+  return clamp(raw, 0, MAX_SCORE);
+}
+export const DRAG_SPAN = AIRDRAG.maxMul - AIRDRAG.minMul;
+
+export function computeAirDragState() {
+  const dv = game.diver, D = game.drag;
+  const horizBase = Math.abs(Math.sin(dv.angle || 0));
+  const arm = clamp(dv.armSpread || 0, 0, 1);
+  const tuck = clamp(dv.poseFactor || 0, 0, 1);
+  const spinK = clamp(Math.abs(dv.angularVel || 0) / AIRDRAG.spinRef, 0, 1);
+  const horizEff = horizBase * (1 - AIRDRAG.tuckSym * tuck);
+  const shape = 1 + AIRDRAG.horizGain * horizEff + arm * (AIRDRAG.armGain + (1 - AIRDRAG.armGain) * horizBase);
+  const mulBase = shape * (1 - AIRDRAG.tuckGain * tuck) * (1 - AIRDRAG.spinGain * spinK);
+  let rho = 1, alt = null;
+  if (game.spaceMode) {
+    const h3 = clamp((game.waterLevel - dv.y) / P.meterScale, 0, SPACE.simH);
+    alt = spaceAltFromY(h3);
+    rho = airDensityAtAlt(alt);
+  }
+  const airDrag = 1 + (mulBase - 1) * rho;
+  const dragLevel = clamp((airDrag - AIRDRAG.minMul) / DRAG_SPAN, 0, 1);
+  const speed = Math.abs(dv.vy || 0) * 60 / P.meterScale;   // m/s (게임 스케일)
+  D.airDrag = airDrag; D.mulBase = mulBase; D.rho = rho; D.dragLevel = dragLevel; D.shape = shape;
+  D.horiz = horizBase; D.arm = arm; D.tuck = tuck; D.spinK = spinK; D.speed = speed; D.speedKmh = speed * 3.6;
+  D.alt = alt;
+  return D;
+}
+export function airDragInfo() {
+  const d = game.drag;
+  return {
+    airDrag: +d.airDrag.toFixed(4), dragLevel: +d.dragLevel.toFixed(4), mulBase: +d.mulBase.toFixed(4), rho: +d.rho.toFixed(4),
+    shape: +d.shape.toFixed(4), horiz: +d.horiz.toFixed(3), arm: +d.arm.toFixed(3), tuck: +d.tuck.toFixed(3), spinK: +d.spinK.toFixed(3),
+    speed: +d.speed.toFixed(2), speedKmh: +d.speedKmh.toFixed(1), vy: +(game.diver.vy || 0).toFixed(2), alt: d.alt == null ? null : +d.alt.toFixed(0),
+    minMul: AIRDRAG.minMul, maxMul: AIRDRAG.maxMul, state: game.state, spaceMode: !!game.spaceMode
+  };
+}
+
 export function update(rawDt) {
   // 자동 입수 슬로우모션과 사용자 저속모드가 겹쳐도 충돌 없이 Math.min
   const userScale = game.slowMotion ? SLOW.scale : 1.0;
@@ -432,11 +483,15 @@ export function update(rawDt) {
     }
     dv.angularVel = dv.angularMom / currentMOI;
 
+    // v5.2 공기 저항 계수 갱신(현재 자세·수평도·팔 벌림·스핀·우주 공기 밀도) → 중력 가속 뒤 세로 항력에 적용
+    const dragNow = computeAirDragState();
+
     game.diver.vy += P.gravity * dt;
 
     // 공기 저항 (dt 스케일 — 저속모드에서도 궤적·종단속도가 정상 모드와 같도록 '진짜 시간 확대')
+    // v5.2: 세로 항력 지수를 airDrag 로 변조 — 수평+팔 벌림은 감속(>1), TUCK·스핀·유선형은 가속(<1)
     game.diver.vx *= Math.pow(P.airFrictionH, dt);
-    game.diver.vy *= Math.pow(P.airFrictionV, dt);
+    game.diver.vy *= Math.pow(P.airFrictionV, dt * dragNow.airDrag);
 
     game.diver.x += game.diver.vx * dt;
     game.diver.y += game.diver.vy * dt;
@@ -698,6 +753,11 @@ export function handleEntry() {
   const duckPass = HOOKS.duckAtEntry ? HOOKS.duckAtEntry(wxEntry) : null;
   const duckPassed = !!(duckPass && duckPass.passed);
   const duckBonus = duckPassed ? DUCK.bonus : 0;
+  // v5.2: 러버덕 보너스 등 모든 가산 후 최종 점수는 최소 0 ~ 최대 10.0 으로 엄격히 제한(만점 11.0 버그 수정)
+  const scoreSum = score + duckBonus;
+  const finalScore = clampFinalScore(score, duckBonus);
+  const duckCapped = duckPassed && scoreSum > MAX_SCORE + 1e-9;
+  const duckBonusApplied = Math.max(0, finalScore - score);
 
   let comment = "", splashSize = 0, mood, reaction, badge;
   if (E.headFirst && rawScore >= 8.0) {
@@ -757,6 +817,8 @@ export function handleEntry() {
     depthM: +depthM.toFixed(2), entryVy: +entryVy.toFixed(2),
     duckPassed, duckBonus, duckDist: duckPass ? +duckPass.dist.toFixed(2) : null,
     duckX: duckPass ? +duckPass.x.toFixed(2) : null, duckZ: duckPass ? +duckPass.z.toFixed(2) : null,
+    // v5.2 최종 점수 클램프(0..10.0) · 러버덕 보너스가 만점 상한에 걸렸는지
+    finalScore: +finalScore.toFixed(3), scoreSum: +scoreSum.toFixed(3), duckBonusApplied: +duckBonusApplied.toFixed(3), duckCapped, maxScore: MAX_SCORE,
     // v4.9 기술 인식 · 시그니처 · 올림픽 심판
     trick: trick.performed, signatures: trick.signatures, ddBase: trick.ddBase, ddBonus: trick.ddBonus, dd: trick.dd,
     olympic: olympicRes
@@ -785,9 +847,10 @@ export function handleEntry() {
   game.resultTimer = setTimeout(() => {
     if (game.state !== 'finished' || game.entry !== entryRef) return;
     // v4.8: 러버덕 통과 보너스(+1.0점)는 점수에 가산되어 표시된다
+    // v5.2: 러버덕 보너스를 더한 뒤에도 최종 점수는 0 ~ 10.0 (만점 상한) — 10.0 완벽 입수 + 통과는 10.0 유지
     // v4.9: 올림픽 심판 모드 ON 이면 큰 점수는 최종 올림픽 총점(3심판 합 × DD) — OFF(기본)는 기존 그대로
     const oly = entryRef.olympic;
-    UI.scoreText.innerText = oly ? oly.total.toFixed(2) : (score + duckBonus).toFixed(1);
+    UI.scoreText.innerText = oly ? oly.total.toFixed(2) : finalScore.toFixed(1);
     if (UI.scoreText) UI.scoreText.classList.toggle('olympic', !!oly);
     UI.scoreComment.innerText = comment;
     UI.scoreComment.className = isRipEntry ? "rip" : "";
@@ -799,10 +862,12 @@ export function handleEntry() {
     // v4.8 잠수 깊이 지표 (기존 '최대 수심' 자리를 물리 모델 depthM 으로 대체) + 최고 기록 갱신 표기
     if (UI.resDepth) UI.resDepth.innerText = depthM.toFixed(1) + 'm';
     if (UI.resDepthNew) UI.resDepthNew.classList.add('hidden');
-    // v4.8 러버덕 튜브 통과 배지
+    // v4.8 러버덕 튜브 통과 배지 (v5.2: 만점 상한에 걸리면 상한 문구를 명확히 표시)
     if (UI.resDuck) {
       UI.resDuck.classList.toggle('hidden', !duckPassed);
-      UI.resDuck.innerText = duckPassed ? ('🦆 러버덕 튜브 통과! +' + DUCK.bonus.toFixed(1) + '점') : '';
+      UI.resDuck.innerText = duckPassed ? (duckCapped
+        ? ('🦆 러버덕 튜브 통과! +' + DUCK.bonus.toFixed(1) + '점 (만점 ' + MAX_SCORE.toFixed(1) + ' 상한)')
+        : ('🦆 러버덕 튜브 통과! +' + DUCK.bonus.toFixed(1) + '점')) : '';
     }
     // v4.4 결과 1줄 코칭 + 도약 보너스 배지
     if (UI.resCoach) UI.resCoach.innerText = entryRef.coach || coachFor(E, deg);
