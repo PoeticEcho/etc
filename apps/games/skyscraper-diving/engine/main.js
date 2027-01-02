@@ -14,6 +14,7 @@
           · 제자리 점프 2×PERFECT 보상 '0.1초 봐주는 룰' 세이프 윈도우 + ✨ 배지/결과 카드)
    (v4.8: 올림픽 피니시 리플레이 — 링버퍼 기록 → 결과 카드와 함께 수면 옆 중계 카메라 0.35× 자동 루프 · REPLAY 배지/일시정지/종료
           · 잠수 깊이(depthM) 물리 + 수중 기포·실시간 깊이 표시 + 결과 카드 '잠수 깊이' · 물 위 3D 러버덕 튜브(+DUCK! 보너스))
+   (v5.1.1: 자동 루프 제거 — 0.35× 리플레이 1회 자동 재생 후 결과 화면으로 종료, 결과 카드 🎬 다시 보기 버튼으로 같은 클립 1회 재생)
    (v4.9: 수직 스와이프 🌪️ 트위스트 · 도약 방향(Forward/Back/Reverse) · ⚖️ 올림픽 심판 모드 토글(기본 OFF·localStorage) + 지정 기술 칩
           · 결과 카드 수행 기술/DD/시그니처 배지/5인 심판 점수판 · __sky.tricks()/twist()/contract()/olympic()/dir() 핸들)
    ============================================================================ */
@@ -59,6 +60,7 @@ Object.assign(UI, {
   scorePanel: document.getElementById('scorePanel'),
   btnJump: document.getElementById('btn-jump'),
   btnReplay: document.getElementById('btn-replay'),
+  btnRewatch: document.getElementById('btn-rewatch'),   // v5.1.1 리플레이 다시 보기(수동 1회 재생)
   btnRestartOverlay: document.getElementById('btn-restart-overlay'),
   btnCam: document.getElementById('btn-cam-toggle'),
   btnSlow: document.getElementById('btn-slow-toggle'),
@@ -777,6 +779,7 @@ function syncReplayUI() {
   if (UI.replayPauseTxt) UI.replayPauseTxt.textContent = REP.paused ? '재생' : '일시정지';
   if (UI.replayPause) { UI.replayPause.classList.toggle('paused', !!REP.paused); UI.replayPause.setAttribute('aria-pressed', REP.paused ? 'true' : 'false'); UI.replayPause.setAttribute('aria-label', REP.paused ? '리플레이 재생' : '리플레이 일시정지'); }
   if (UI.replayLoop) UI.replayLoop.textContent = REP.loops > 0 ? ('↻ ' + REP.loops) : '';
+  if (UI.btnRewatch) UI.btnRewatch.classList.toggle('hidden', on || game.state !== 'finished');   // v5.1.1: 재생 중엔 숨기고 결과 화면에서만 표시
   if (UI.hud) {
     if (on) UI.hud.classList.add('hidden');
     else if (game.state === 'finished') UI.hud.classList.remove('hidden');
@@ -1356,6 +1359,8 @@ function bindInputs() {
     }
   }, true);
   UI.btnReplay.addEventListener('click', () => resetGame(true));
+  // v5.1.1 리플레이 다시 보기 — 같은 클립을 딱 1회 다시 재생 후 종료
+  if (UI.btnRewatch) UI.btnRewatch.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { replayStart(); } catch (err) {} try { UI.btnRewatch.blur(); } catch (err) {} });
   UI.btnRestartOverlay.addEventListener('click', () => resetGame(true));
   // v4.8 리플레이 일시정지/재생 · 리플레이 종료
   if (UI.replayPause) UI.replayPause.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { replayTogglePause(); } catch (err) {} try { UI.replayPause.blur(); } catch (err) {} });
@@ -1446,7 +1451,7 @@ function init() {
 
 // ------------------------------------------------------------------ 검증용 핸들
 window.__sky = {
-  version: 'v5.1',
+  version: 'v5.1.1',
   get game() { return game; }, P,
   GFX,
   // v4.9 🧭 도약 방향 · 🌪️ 트위스트 · 기술 인식 · ⚖️ 올림픽 심판 검증 핸들

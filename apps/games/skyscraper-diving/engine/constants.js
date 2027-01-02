@@ -80,7 +80,7 @@ export const RECORDS_KEY = 'skyscraper-diving-records-v1';
 export const TOD_STORE_KEY = 'skyscraper-diving-tod-v1';   // v4.4 시간대(낮·노을·야경) 저장 키
 export const BGM_STORE_KEY = 'skyscraper-diving-bgm-v1';   // v4.5 배경음악(🎵 음악) ON/OFF 저장 키
 export const OLYMPIC_STORE_KEY = 'skyscraper-diving-olympic-v1';   // v4.9 올림픽 심판 모드 ON/OFF 저장 키 (기본 OFF)
-export const APP_VERSION = 'v5.1';
+export const APP_VERSION = 'v5.1.1';
 
 // ------------------------------------------------------------------ v4.5 배경음악 4종 (심리스 무한 루프 · 시간대/우주 자동 전환 · SFX 자동 덕킹)
 // 각 곡은 앞뒤 무음 제거 + 4초 등전력 크로스페이드 루프 편곡(96kbps stereo 44.1kHz MP3, 곡당 ~0.8MB).
@@ -129,7 +129,7 @@ export const DUCK = {
 
 // ------------------------------------------------------------------ v4.8 올림픽 피니시 리플레이 (REPLAY · 0.35×)
 // 낙하 중 매 프레임 고정 크기 타입드 배열(링버퍼)에 다이버 상태를 샘플링해 마지막 구간을 보관하고,
-// 결과 카드와 함께 수면 옆 중계 카메라(측면 로우 앵글)로 0.35배속 자동 루프 재생한다.
+// 결과 카드와 함께 수면 옆 중계 카메라(측면 로우 앵글)로 0.35배속 자동 1회 재생 후 종료한다(v5.1.1: 자동 루프 제거).
 export const REPLAY = {
   ring: 512,             // 링버퍼 슬롯 수 (60fps 기준 8.5초 · 120fps 기준 4.3초)
   rate: 0.35,            // 재생 배속 (0.35×)

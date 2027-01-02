@@ -1,7 +1,8 @@
 /* ============================================================================
    스카이스크래퍼 다이빙 v4.9 — replay.js
    올림픽 피니시 리플레이: 낙하 중 매 프레임 고정 크기 타입드 배열(링버퍼)에 다이버 상태를 샘플링해 두고,
-   입수 완료 + 결과 카드와 함께 수면 옆 중계 카메라(측면 로우 앵글)로 0.35배속 자동 루프 재생한다.
+   입수 완료 + 결과 카드와 함께 수면 옆 중계 카메라(측면 로우 앵글)로 0.35배속 자동 1회 재생한 뒤 종료한다.
+   (v5.1.1: 자동 루프 제거 — 1회 완주 시 결과 화면으로 자연 복귀, 수동 다시 보기는 같은 클립을 다시 1회 재생)
      · 샘플: wx(x) · visY(y) · rot(angle) · poseFactor · armSpread · ts(원래 timeScale) · t(실시간 초) · twist(v4.9 세로축 나사 회전)
      · 객체 할당 0 (Float32Array × 8) · 낙하 중 DOM 쓰기 0 유지
      · 클립: 입수 직전 max(preSec, 고도 maxAirY 이하) → 입수 → 스플래시 → 수중 잠수 초기(postSec)
@@ -24,7 +25,7 @@ export const REP = {
   // 클립(논리 인덱스 k = 0..n-1, 오래된 순)
   I0: 0, I1: 0, clipT0: 0, clipT1: 0, clipLen: 0, entryK: 0,
   // 재생
-  active: false, paused: false, playT: 0, loops: 0, crossed: false, curK: 0, bubAcc: 0, animScale: REPLAY.rate,
+  active: false, paused: false, playT: 0, loops: 0, crossed: false, curK: 0, bubAcc: 0, animScale: REPLAY.rate, ended: false,
   cur: { wx: 0, visY: 0, rot: 0, pose: 0, arm: 0, ts: 0.35, twist: 0 },
   snap: null,
   meta: null,
@@ -39,13 +40,13 @@ function tAt(k) { return rT[idxAt(k)]; }
 export function replayBegin() {
   REP.head = 0; REP.n = 0; REP.recT = 0; REP.recording = true; REP.entryPending = false; REP.entryT = -1; REP.samples = 0;
   REP.active = false; REP.paused = false; game.replay.active = false; game.replay.paused = false;
-  REP.crossed = false; REP.loops = 0; REP.curK = 0; REP.bubAcc = 0;
+  REP.crossed = false; REP.loops = 0; REP.curK = 0; REP.bubAcc = 0; REP.ended = false;
   if (HOOKS.replayUI) { try { HOOKS.replayUI(); } catch (e) {} }
 }
 export function replayReset() {
   REP.recording = false; REP.n = 0; REP.head = 0; REP.recT = 0; REP.entryT = -1; REP.entryPending = false;
   REP.active = false; REP.paused = false; game.replay.active = false; game.replay.paused = false;
-  REP.snap = null; REP.meta = null; REP.crossed = false;
+  REP.snap = null; REP.meta = null; REP.crossed = false; REP.ended = false;
   if (HOOKS.replayUI) { try { HOOKS.replayUI(); } catch (e) {} }
 }
 
@@ -88,7 +89,9 @@ export function replayMarkEntry(entry) {
 
 // ------------------------------------------------------------------ 재생 시작 (결과 카드 표시 순간)
 export function replayStart() {
-  if (REP.active || !REP.recording) return false;
+  // v5.1.1: 자동 1회 재생이 끝난 뒤에도 같은 클립을 수동으로 다시 1회 재생할 수 있다 (리셋 시 entryT·버퍼가 비워짐)
+  if (REP.active) return false;
+  if (!REP.recording && !(REP.n >= 4 && REP.entryT >= 0)) return false;
   if (REP.entryT < 0 || REP.n < 4) return false;
   REP.recording = false;
   const n = REP.n;
@@ -107,7 +110,7 @@ export function replayStart() {
   REP.clipT0 = rT[idxAt(k0)]; REP.clipT1 = rT[idxAt(k1)];
   REP.clipLen = Math.max(0.05, REP.clipT1 - REP.clipT0);
   if (REP.clipT1 - REP.entryT < 0.05) { REP.clipT1 = REP.entryT + 0.05; REP.clipLen = REP.clipT1 - REP.clipT0; }
-  REP.playT = REP.clipT0; REP.curK = k0; REP.crossed = false; REP.loops = 0; REP.bubAcc = 0;
+  REP.playT = REP.clipT0; REP.curK = k0; REP.crossed = false; REP.loops = 0; REP.bubAcc = 0; REP.ended = false;
   REP.active = true; REP.paused = false; REP.animScale = REPLAY.rate;
   game.replay.active = true; game.replay.paused = false;
   // 실시간 다이버 상태 스냅샷 (리플레이 종료 시 복원)
@@ -182,23 +185,19 @@ function crossingFx() {
   if (M.duckPassed && HOOKS.replayDuck) { try { HOOKS.replayDuck(); } catch (e) {} }
 }
 
-function loopRestart() {
-  REP.loops++; REP.events.loops++;
-  REP.playT = REP.clipT0 + (REP.playT - REP.clipT1);
-  REP.crossed = false; REP.curK = REP.I0; REP.bubAcc = 0;
-  if (W3D.ok) { try { clearSplash3(); } catch (e) {} }
-  if (S.waterUni) S.waterUni.uSplashT.value = -100;
-  try { setDiverMood('focus', false, false); } catch (e) {}
-  CAM.init = false;   // 컷 — 넓은 시작 앵글로 되감기
-}
-
 // ------------------------------------------------------------------ 재생 한 프레임 (render3D 에서 updateDiver3 전에 호출)
 export function replayFrame(rawDt) {
   if (!REP.active) return 0;
   const raw = rawDt || 0.0167;
   if (!REP.paused) {
     REP.playT += raw * REPLAY.rate;
-    if (REP.playT >= REP.clipT1) loopRestart();
+    if (REP.playT >= REP.clipT1) {
+      // v5.1.1: 자동 루프 제거 — 딱 1회 재생 후 종료(결과 화면 유지). replayStop 이 스냅샷·카메라·UI 를 복원한다.
+      REP.playT = REP.clipT1;
+      REP.ended = true;
+      replayStop();
+      return 0;
+    }
     sampleAt(REP.playT);
     if (!REP.crossed && REP.playT >= REP.entryT) crossingFx();
     // 수중 기포 트레일(가볍게) — 입수 후 수면 아래로 내려가는 동안
@@ -249,7 +248,7 @@ export function replayStep(n, rawDt) {
   const dt = rawDt || 0.016667;
   let k = 0;
   for (let i = 0; i < (n | 0); i++) { replayFrame(dt); k++; }
-  return { steps: k, playT: +REP.playT.toFixed(3), loops: REP.loops, crossed: REP.crossed, cur: { wx: +cur.wx.toFixed(2), visY: +cur.visY.toFixed(2), rot: +cur.rot.toFixed(3), twist: +cur.twist.toFixed(3) } };
+  return { steps: k, playT: +REP.playT.toFixed(3), loops: REP.loops, crossed: REP.crossed, active: REP.active, ended: REP.ended, cur: { wx: +cur.wx.toFixed(2), visY: +cur.visY.toFixed(2), rot: +cur.rot.toFixed(3), twist: +cur.twist.toFixed(3) } };
 }
 
 // ------------------------------------------------------------------ 검증 핸들
@@ -259,7 +258,7 @@ export function replayInfo() {
     clip: { t0: +REP.clipT0.toFixed(3), t1: +REP.clipT1.toFixed(3), len: +REP.clipLen.toFixed(3), i0: REP.I0, i1: REP.I1 },
     loopLen: +(REP.clipLen / REPLAY.rate).toFixed(2), rate: REPLAY.rate,
     playT: +REP.playT.toFixed(3), playFrac: +clamp((REP.playT - REP.clipT0) / Math.max(1e-6, REP.clipLen), 0, 1).toFixed(3),
-    loops: REP.loops, crossed: REP.crossed, loopsEvent: REP.events.loops, crossings: REP.events.crossings, splashes: REP.events.splashes, bubbles: REP.events.bubbles,
+    loops: REP.loops, crossed: REP.crossed, ended: REP.ended, loopsEvent: REP.events.loops, crossings: REP.events.crossings, splashes: REP.events.splashes, bubbles: REP.events.bubbles,
     animScale: +REP.animScale.toFixed(3),
     cur: { wx: +REP.cur.wx.toFixed(2), visY: +REP.cur.visY.toFixed(2), rot: +REP.cur.rot.toFixed(3), pose: +REP.cur.pose.toFixed(3), arm: +REP.cur.arm.toFixed(3), twist: +REP.cur.twist.toFixed(3) },
     meta: REP.meta ? Object.assign({}, REP.meta, { wx: +REP.meta.wx.toFixed(2), vyAbs: +REP.meta.vyAbs.toFixed(2) }) : null,

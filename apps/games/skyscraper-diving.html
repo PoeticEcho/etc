@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>스카이스크래퍼 다이빙 850m - 낙하 물리 시뮬레이션 게임</title>
+  <!-- v5.1.1 — 올림픽 피니시 리플레이 자동 루프 제거: 0.35× 리플레이 1회 자동 재생 후 결과 화면 유지(종료) · 결과 카드에 🎬 다시 보기 버튼(수동 1회 재생) -->
   <!-- v5.1 — 수영장·주변 바닥 색감 대비 개편: 딥 네이비~다크 블루 수심 그라디언트 바닥(저대비 격자·레인) + 에메랄드/아쿠아 수면층·보로노이 코스틱·하얀 포말 림 + 따뜻한 아이보리 석재 코핑 + 베이지/샌드 데크 + 초록 잔디 링 -->
   <!-- v5.0 — 실사 그래픽 마스터 패스: 리니어 HalfFloat + ACES 필믹 단일 출력 패스(로그 언샤프·S커브·sRGB·1/255 디더) · Reflector 방식 경사 클립 플레이너 리플렉션 + Schlick 프레넬 · Voronoi 2겹 워터 코스틱 · 소프트 디렉셔널 섀도우 + 절반 해상도 SSAO · SSS + 프레넬 림 라이트 · HDR 이미시브 블룸(임계값 3.2) · 깊이 기반 볼류메트릭 연무 -->
   <!-- v4.9 — 기본 3자세×회전수(반 바퀴 .5) 기술 인식 + 난이도 계수(DD)/올림픽 코드 · 물리 시그니처 3종(🦅 이글 브레이크·🔄 자세 체인·✨ 더블 퍼펙트 런치) · 🌪️ 트위스트(세로축 나사 회전·수직 스와이프·리플레이 재연) · 도약 방향(Forward 100/Back 200/Reverse 300) · ⚖️ 올림픽 5인 심판+지정 기술 챌린지(기본 OFF·설정 ON) -->
@@ -377,6 +378,11 @@
     #btn-replay{flex:0 0 auto; padding:9px 14px; border:none; border-radius:11px; background:#2563eb; color:#fff; font-weight:900; font-size:13.5px; box-shadow:0 5px 14px rgba(37,99,235,.35); transition:transform .1s, background .15s; white-space:nowrap;}
     #btn-replay:hover{background:#1d4ed8;}
     #btn-replay:active{transform:scale(.97);}
+    /* v5.1.1 결과 카드 버튼 세로 배치 + 다시 보기(수동 1회 재생) */
+    .res-btns{flex:0 0 auto; display:flex; flex-direction:column; gap:5px;}
+    #btn-rewatch{padding:8px 12px; border:1.5px solid #93c5fd; border-radius:11px; background:#eff6ff; color:#1d4ed8; font-weight:900; font-size:12.5px; line-height:1.1; box-shadow:0 3px 10px rgba(37,99,235,.16); transition:transform .1s, background .15s; white-space:nowrap;}
+    #btn-rewatch:hover{background:#dbeafe;}
+    #btn-rewatch:active{transform:scale(.97);}
 
     #dragHint{position:absolute; right:12px; bottom:10px; z-index:8; color:rgba(255,255,255,.34); font-size:11px; font-weight:700; pointer-events:none; text-shadow:0 1px 2px rgba(0,0,0,.4);}
 
@@ -569,6 +575,7 @@
       .res-badge{width:36px; height:36px; font-size:22px;}
       .res-stats{padding:4px 7px; font-size:10px;}
       #btn-replay{padding:8px 11px; font-size:12.5px;}
+      #btn-rewatch{padding:7px 9px; font-size:11.5px;}
     }
     @media (max-height: 600px){
       .tip{display:none;}
@@ -732,7 +739,10 @@
             <div id="res-bonus" class="res-line hidden">🎯 공중 링 <b id="res-rings">0/0</b> · 보너스 <b id="res-ringbonus">+0</b>점</div>
             <div id="res-records" class="res-record">🏆 최고 0.0점 · Mach 0.0 · 0회전 · 링 0콤보</div>
           </div>
-          <button id="btn-replay" type="button">다시 도전하기</button>
+          <div class="res-btns">
+            <button id="btn-rewatch" type="button" class="hidden" aria-label="리플레이 다시 보기">🎬 다시 보기</button>
+            <button id="btn-replay" type="button">다시 도전하기</button>
+          </div>
         </div>
       </div>
 
